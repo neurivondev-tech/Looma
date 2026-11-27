@@ -6,6 +6,8 @@ Apply database changes only from reviewed files in `supabase/migrations/`. Do no
 
 The view-count implementation also requires manual review and application of `supabase/migrations/20261126120000_looma_video_views.sql`. It adds an aggregate count and private daily deduplication records; playback events count only after meaningful watch time. Do not expose the deduplication table to clients.
 
+The creator dashboard at `/studio` requires manual review and application of `supabase/migrations/20261127130000_looma_creator_dashboard_analytics.sql`. Its authenticated, server-side analytics function scopes views, watch events, follows, likes, and comments to videos owned by the signed-in creator. The dashboard reads current data from Supabase; notifications are not yet connected, and monetization balances and payouts remain disabled. Subscriber trend data represents active follows only because unfollow events are not retained.
+
 Published video listings are saved to Supabase and cached in the current browser so they remain visible after refresh if cloud saving is unavailable. The video file itself is streamed from Mux; the browser cache is local to that device.
 
 ## Environment configuration

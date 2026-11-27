@@ -33,7 +33,12 @@ export default function AuthPage() {
   const supabase = createClient();
   const router = useRouter();
   const search = useSyncExternalStore(subscribeToSearch, getSearch, getServerSearch);
-  const callbackError = new URLSearchParams(search).get("error");
+  const searchParams = new URLSearchParams(search);
+  const callbackError = searchParams.get("error");
+  const requestedNext = searchParams.get("next") ?? "/";
+  const nextPath = requestedNext.startsWith("/") && !requestedNext.startsWith("//")
+    ? requestedNext
+    : "/";
 
   const [mode, setMode] = useState<"login" | "signup">("signup");
   const [name, setName] = useState("");
@@ -51,7 +56,9 @@ export default function AuthPage() {
     setLoading(true);
     setMessage("");
     try {
-      const redirectTo = new URL("/auth/callback?next=%2F", window.location.origin).toString();
+      const callbackUrl = new URL("/auth/callback", window.location.origin);
+      callbackUrl.searchParams.set("next", nextPath);
+      const redirectTo = callbackUrl.toString();
       const { error } = await withAuthTimeout<Awaited<ReturnType<typeof supabase.auth.signInWithOAuth>>>(supabase.auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo },
@@ -75,17 +82,18 @@ export default function AuthPage() {
           password,
           options: {
             data: { display_name: name },
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
+            emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
           },
         }));
 
         if (error) throw error;
 
-        setMessage(
-          data.session
-            ? "Your account is ready! You can now explore LOOMA."
-            : "Account created! Check your email to confirm your address."
-        );
+        if (data.session) {
+          router.replace(nextPath);
+          router.refresh();
+        } else {
+          setMessage("Account created! Check your email to confirm your address.");
+        }
       } else {
         const { error } = await withAuthTimeout<Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>>(supabase.auth.signInWithPassword({
           email,
@@ -94,7 +102,7 @@ export default function AuthPage() {
 
         if (error) throw error;
 
-        router.replace("/");
+        router.replace(nextPath);
         router.refresh();
       }
     } catch (error) {
