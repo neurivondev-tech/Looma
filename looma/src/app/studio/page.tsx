@@ -6,6 +6,7 @@ import Image from "next/image";
 import {
   BarChart3,
   Bell,
+  Captions,
   Check,
   ChevronRight,
   CircleDollarSign,
@@ -61,6 +62,37 @@ type CreatorVideo = {
   status: "pending" | "published" | "failed";
   createdAt: string;
   publishedAt: string | null;
+};
+
+type SubtitleTrack = {
+  id: string;
+  name: string;
+  languageCode: string;
+  status: string;
+  source: string;
+};
+
+type SubtitlePayload = {
+  assetStatus: string;
+  tracks: SubtitleTrack[];
+};
+
+type CreatorSubscriber = {
+  userId: string;
+  followedAt: string;
+  profile: {
+    user_id: string;
+    username: string;
+    display_name: string;
+    bio: string;
+  } | null;
+};
+
+type SubscribersPayload = {
+  subscribers: CreatorSubscriber[];
+  total: number;
+  page: number;
+  limit: number;
 };
 
 type CreatorComment = {
@@ -313,6 +345,11 @@ export default function CreatorStudioPage() {
   const [days, setDays] = useState<Period>(30);
   const [chartMetric, setChartMetric] = useState<ChartMetric>("views");
   const [payload, setPayload] = useState<DashboardPayload | null>(null);
+  const [subscribers, setSubscribers] = useState<SubscribersPayload | null>(null);
+  const [subscriberPage, setSubscriberPage] = useState(1);
+  const [subscriberSearch, setSubscriberSearch] = useState("");
+  const [subscriberLoading, setSubscriberLoading] = useState(false);
+  const [subscriberError, setSubscriberError] = useState("");
   const [loading, setLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
   const [error, setError] = useState("");
@@ -322,6 +359,56 @@ export default function CreatorStudioPage() {
   const [submittingComment, setSubmittingComment] = useState<string | null>(null);
   const [commentTexts, setCommentTexts] = useState<Record<string, string>>({});
   const [commentError, setCommentError] = useState("");
+  const [subtitleVideo, setSubtitleVideo] = useState<CreatorVideo | null>(null);
+  const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
+  const [subtitleAssetStatus, setSubtitleAssetStatus] = useState("unknown");
+  const [subtitleLoading, setSubtitleLoading] = useState(false);
+  const [subtitleUploading, setSubtitleUploading] = useState(false);
+  const [subtitleError, setSubtitleError] = useState("");
+  const [subtitleNotice, setSubtitleNotice] = useState("");
+  const [subtitleName, setSubtitleName] = useState("English");
+  const [subtitleLanguage, setSubtitleLanguage] = useState("en");
+  const [subtitleFile, setSubtitleFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (section !== "audience") return;
+
+    const controller = new AbortController();
+    let active = true;
+
+    void Promise.resolve().then(() => {
+      if (active) {
+        setSubscriberLoading(true);
+        setSubscriberError("");
+      }
+    });
+
+    fetch(`/api/creator/subscribers?page=${subscriberPage}&limit=20`, {
+      credentials: "same-origin",
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.error || "Could not load subscribers.");
+        }
+        if (active) setSubscribers(result as SubscribersPayload);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name !== "AbortError" && active) {
+          setSubscriberError(error.message);
+        }
+      })
+      .finally(() => {
+        if (active) setSubscriberLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [section, subscriberPage]);
 
   useEffect(() => {
     const rawSection = window.location.hash.slice(1) as Section;
@@ -404,6 +491,88 @@ export default function CreatorStudioPage() {
     setSection(next);
     setMobileMenuOpen(false);
     window.history.replaceState(null, "", `/studio#${next}`);
+  }
+
+  async function loadSubtitleTracks(video: CreatorVideo) {
+    setSubtitleLoading(true);
+    setSubtitleError("");
+    try {
+      const response = await fetch(
+        `/api/creator/subtitles?recordId=${encodeURIComponent(video.id)}`,
+        { credentials: "same-origin", cache: "no-store" },
+      );
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          result && typeof result === "object" && "error" in result && typeof result.error === "string"
+            ? result.error
+            : "Could not load subtitle tracks.",
+        );
+      }
+      if (!result || typeof result !== "object" || !("tracks" in result) || !Array.isArray(result.tracks)) {
+        throw new Error("The subtitle service returned an invalid response.");
+      }
+      const data = result as SubtitlePayload;
+      setSubtitleTracks(data.tracks);
+      setSubtitleAssetStatus(data.assetStatus ?? "unknown");
+    } catch (cause) {
+      setSubtitleError(cause instanceof Error ? cause.message : "Could not load subtitle tracks.");
+    } finally {
+      setSubtitleLoading(false);
+    }
+  }
+
+  async function openSubtitleManager(video: CreatorVideo) {
+    setSubtitleVideo(video);
+    setSubtitleTracks([]);
+    setSubtitleError("");
+    setSubtitleNotice("");
+    setSubtitleName("English");
+    setSubtitleLanguage("en");
+    setSubtitleFile(null);
+    await loadSubtitleTracks(video);
+  }
+
+  async function uploadSubtitle(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!subtitleVideo || !subtitleFile) {
+      setSubtitleError("Choose an SRT or VTT subtitle file first.");
+      return;
+    }
+
+    setSubtitleUploading(true);
+    setSubtitleError("");
+    setSubtitleNotice("");
+
+    try {
+      const form = new FormData();
+      form.set("recordId", subtitleVideo.id);
+      form.set("languageCode", subtitleLanguage);
+      form.set("name", subtitleName);
+      form.set("file", subtitleFile);
+
+      const response = await fetch("/api/creator/subtitles", {
+        method: "POST",
+        credentials: "same-origin",
+        body: form,
+      });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          result && typeof result === "object" && "error" in result && typeof result.error === "string"
+            ? result.error
+            : "Could not upload this subtitle file.",
+        );
+      }
+
+      setSubtitleNotice("Subtitle track submitted. Mux is processing it now.");
+      setSubtitleFile(null);
+      await loadSubtitleTracks(subtitleVideo);
+    } catch (cause) {
+      setSubtitleError(cause instanceof Error ? cause.message : "Could not upload this subtitle file.");
+    } finally {
+      setSubtitleUploading(false);
+    }
   }
 
   async function deleteVideo(video: CreatorVideo) {
@@ -810,6 +979,7 @@ export default function CreatorStudioPage() {
                           video={video}
                           showStatus
                           onDelete={() => void deleteVideo(video)}
+                          onSubtitles={video.status === "published" ? () => void openSubtitleManager(video) : undefined}
                         />
                       ))}
                     </div>
@@ -817,6 +987,140 @@ export default function CreatorStudioPage() {
                     <EmptyState icon={Film} title="No videos in your library" description="Upload a video to LOOMA and it will appear here with its real publishing status." />
                   )}
                 </Panel>
+
+                {subtitleVideo && (
+                  <Panel className="mt-4 overflow-hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300">
+                          <Captions className="h-5 w-5" />
+                        </span>
+                        <div>
+                          <h2 className="text-sm font-semibold">Subtitle manager</h2>
+                          <p className="mt-1 max-w-md truncate text-[11px] text-zinc-500">{subtitleVideo.title}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Close subtitle manager"
+                        onClick={() => setSubtitleVideo(null)}
+                        className="rounded-lg p-2 text-zinc-500 hover:bg-white/[0.06] hover:text-white"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="grid gap-6 p-5 lg:grid-cols-[1fr_1fr]">
+                      <div>
+                        <div className="flex items-center justify-between gap-3">
+                          <h3 className="text-xs font-semibold text-zinc-200">Available subtitle tracks</h3>
+                          <button
+                            type="button"
+                            onClick={() => void loadSubtitleTracks(subtitleVideo)}
+                            disabled={subtitleLoading}
+                            className="inline-flex items-center gap-1.5 text-[10px] text-violet-300 hover:text-violet-200 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${subtitleLoading ? "animate-spin" : ""}`} />
+                            Refresh
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[10px] text-zinc-500">Video processing: {subtitleAssetStatus}</p>
+
+                        {subtitleLoading ? (
+                          <div className="mt-4 flex items-center gap-2 text-xs text-zinc-400">
+                            <LoaderCircle className="h-4 w-4 animate-spin" /> Loading tracks…
+                          </div>
+                        ) : subtitleTracks.length ? (
+                          <div className="mt-3 divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] px-3">
+                            {subtitleTracks.map((track) => (
+                              <div key={track.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-medium text-zinc-200">{track.name}</p>
+                                  <p className="mt-1 text-[10px] text-zinc-500">
+                                    {track.languageCode || "Language unspecified"} · {track.source}
+                                  </p>
+                                </div>
+                                <span className={`rounded-full px-2 py-1 text-[9px] font-medium ${
+                                  track.status === "ready"
+                                    ? "bg-emerald-400/10 text-emerald-300"
+                                    : track.status === "errored"
+                                      ? "bg-red-400/10 text-red-300"
+                                      : "bg-amber-300/10 text-amber-200"
+                                }`}>
+                                  {track.status}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="mt-4 rounded-xl border border-dashed border-white/[0.08] px-4 py-5 text-xs text-zinc-500">
+                            No subtitle tracks found yet. Upload an SRT or VTT file to add a language.
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <h3 className="text-xs font-semibold text-zinc-200">Upload subtitles</h3>
+                        <p className="mt-1 text-[10px] leading-5 text-zinc-500">
+                          Add a subtitle file for viewers to select from the video player's captions menu. Maximum file size: 1 MB.
+                        </p>
+                        <form className="mt-4 space-y-3" onSubmit={uploadSubtitle}>
+                          <label className="block">
+                            <span className="mb-1.5 block text-[10px] text-zinc-400">Track name</span>
+                            <input
+                              required
+                              maxLength={80}
+                              value={subtitleName}
+                              onChange={(event) => setSubtitleName(event.target.value)}
+                              placeholder="English"
+                              className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b10] px-3 py-2.5 text-xs text-white outline-none focus:border-violet-400/50"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1.5 block text-[10px] text-zinc-400">Language code</span>
+                            <input
+                              required
+                              maxLength={35}
+                              value={subtitleLanguage}
+                              onChange={(event) => setSubtitleLanguage(event.target.value)}
+                              placeholder="en or en-US"
+                              className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b10] px-3 py-2.5 text-xs text-white outline-none focus:border-violet-400/50"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1.5 block text-[10px] text-zinc-400">Subtitle file (.srt or .vtt)</span>
+                            <input
+                              required
+                              type="file"
+                              accept=".srt,.vtt,text/vtt,application/x-subrip"
+                              onChange={(event) => setSubtitleFile(event.target.files?.[0] ?? null)}
+                              className="block w-full rounded-xl border border-white/[0.08] bg-[#0b0b10] px-3 py-2.5 text-[10px] text-zinc-300 file:mr-3 file:rounded-lg file:border-0 file:bg-violet-500/15 file:px-3 file:py-1.5 file:text-[10px] file:font-semibold file:text-violet-200"
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            disabled={subtitleUploading || !subtitleFile}
+                            className="inline-flex items-center gap-2 rounded-xl bg-violet-500 px-4 py-2.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {subtitleUploading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Captions className="h-4 w-4" />}
+                            {subtitleUploading ? "Uploading…" : "Upload subtitle"}
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+
+                    {subtitleError && (
+                      <p role="alert" className="mx-5 mb-3 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-3 py-2 text-xs text-red-300">
+                        {subtitleError}
+                      </p>
+                    )}
+                    {subtitleNotice && (
+                      <p role="status" className="mx-5 mb-4 rounded-xl border border-emerald-400/15 bg-emerald-400/[0.05] px-3 py-2 text-xs text-emerald-300">
+                        {subtitleNotice}
+                      </p>
+                    )}
+                  </Panel>
+                )}
               </>
             )}
 
@@ -893,6 +1197,102 @@ export default function CreatorStudioPage() {
                   <p className="px-5 pb-5 text-[10px] leading-4 text-zinc-600">
                     LOOMA does not currently retain unfollow events, so this chart reflects active follow records only and is not a historical net-growth report.
                   </p>
+                </Panel>
+
+                <Panel className="mt-4">
+                  <div className="flex flex-col gap-3 border-b border-white/[0.06] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold">Your subscribers</h2>
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        {formatNumber(subscribers?.total ?? 0)} active subscribers
+                      </p>
+                    </div>
+                    <input
+                      aria-label="Search subscribers"
+                      className="w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2.5 text-xs text-white placeholder:text-zinc-600 focus:border-violet-400/50 focus:outline-none sm:max-w-xs"
+                      onChange={(event) => setSubscriberSearch(event.target.value)}
+                      placeholder="Search name or username"
+                      value={subscriberSearch}
+                    />
+                  </div>
+
+                  {subscriberError && (
+                    <p className="m-5 rounded-xl border border-red-400/20 bg-red-400/[0.07] px-4 py-3 text-sm text-red-200" role="alert">
+                      {subscriberError}
+                    </p>
+                  )}
+
+                  {subscriberLoading ? (
+                    <LoadingRows />
+                  ) : (() => {
+                    const query = subscriberSearch.trim().toLowerCase();
+                    const visibleSubscribers = (subscribers?.subscribers ?? []).filter(({ profile }) => {
+                      if (!query) return true;
+                      return [profile?.display_name, profile?.username, profile?.bio]
+                        .some((value) => value?.toLowerCase().includes(query));
+                    });
+
+                    if (visibleSubscribers.length === 0) {
+                      return (
+                        <EmptyState
+                          icon={Users}
+                          title={query ? "No matching subscribers" : "No subscribers yet"}
+                          description={query ? "Try another name or username." : "When people follow your creator profile, they will appear here."}
+                        />
+                      );
+                    }
+
+                    return (
+                      <div className="divide-y divide-white/[0.05]">
+                        {visibleSubscribers.map((subscriber) => {
+                          const profile = subscriber.profile;
+                          const displayName = profile?.display_name || profile?.username || "LOOMA member";
+                          const username = profile?.username;
+
+                          return (
+                            <article className="flex items-center gap-3 px-5 py-4" key={subscriber.userId}>
+                              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-400/10 text-sm font-semibold text-violet-200">
+                                {displayName.slice(0, 1).toUpperCase()}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-medium text-zinc-200">{displayName}</p>
+                                <p className="mt-0.5 truncate text-xs text-zinc-500">
+                                  {username ? `@${username}` : "Profile unavailable"}
+                                </p>
+                              </div>
+                              <p className="shrink-0 text-right text-[10px] text-zinc-500">
+                                Followed {formatDate(subscriber.followedAt.slice(0, 10), { month: "short", day: "numeric", year: "numeric" })}
+                              </p>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  <div className="flex items-center justify-between border-t border-white/[0.06] px-5 py-3">
+                    <p className="text-[11px] text-zinc-500">
+                      Page {subscriberPage} of {Math.max(1, Math.ceil((subscribers?.total ?? 0) / 20))}
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        className="rounded-lg border border-white/[0.08] px-3 py-2 text-xs text-zinc-300 hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
+                        disabled={subscriberPage <= 1 || subscriberLoading}
+                        onClick={() => setSubscriberPage((page) => Math.max(1, page - 1))}
+                        type="button"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        className="rounded-lg border border-white/[0.08] px-3 py-2 text-xs text-zinc-300 hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
+                        disabled={subscriberPage >= Math.ceil((subscribers?.total ?? 0) / 20) || subscriberLoading}
+                        onClick={() => setSubscriberPage((page) => page + 1)}
+                        type="button"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
                 </Panel>
               </>
             )}
@@ -1099,11 +1499,13 @@ function VideoRow({
   rank,
   showStatus = false,
   onDelete,
+  onSubtitles,
 }: {
   video: CreatorVideo;
   rank?: number;
   showStatus?: boolean;
   onDelete?: () => void;
+  onSubtitles?: () => void;
 }) {
   return (
     <div className="flex min-w-0 items-center gap-3 py-4 sm:gap-4">
@@ -1122,6 +1524,17 @@ function VideoRow({
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        {onSubtitles && (
+          <button
+            type="button"
+            aria-label={`Manage subtitles for ${video.title}`}
+            onClick={onSubtitles}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/20 px-2.5 py-2 text-[10px] font-medium text-violet-200 hover:bg-violet-400/10"
+          >
+            <Captions className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Subtitles</span>
+          </button>
+        )}
         <Link
           aria-label={`Manage ${video.title}`}
           className="rounded-lg border border-white/[0.08] px-2.5 py-2 text-[10px] font-medium text-zinc-300 hover:bg-white/[0.05]"

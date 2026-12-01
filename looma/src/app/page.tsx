@@ -7,7 +7,7 @@ import Link from "next/link";
 import MuxPlayer from "@mux/mux-player-react";
 import type { MuxPlayerRefAttributes } from "@mux/mux-player-react";
 const logoUrl = "/looma-hero.jpg";
-import { Search, Bell, Upload, Menu, Home, Zap, Users, History, ListVideo, Clapperboard, Clock, ThumbsUp, Settings as SettingsIcon, ShieldCheck, Play, Heart, MessageCircle, Share2, Bookmark, Flag, X, Plus, TrendingUp, Pencil, Trash2, Check, Sun, Moon, ChevronRight, BadgeCheck, Sparkles, Compass, UserRound, LogOut, CircleCheck, Send, ListPlus, Filter, ChevronLeft, Info, Film, Tv, Cloud } from "lucide-react";
+import { Search, Bell, Upload, Menu, Home, Zap, Users, History, ListVideo, Clapperboard, Clock, ThumbsUp, Settings as SettingsIcon, ShieldCheck, Play, Heart, MessageCircle, Share2, Bookmark, Flag, X, Plus, TrendingUp, Pencil, Trash2, Check, Sun, Moon, ChevronRight, BadgeCheck, Sparkles, Compass, UserRound, LogOut, CircleCheck, Send, ListPlus, Filter, ChevronLeft, Info, Film, Tv, Cloud, LoaderCircle, Keyboard } from "lucide-react";
 import { createClient as createAuthClient } from "@/lib/supabase/client";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 
@@ -16,7 +16,7 @@ const getHydratedSnapshot = () => true;
 const getServerHydratedSnapshot = () => false;
 
 type Video = { id:string; title:string; creator:string; handle:string; category:string; views:number; likes:number; duration:string; gradient:string; desc:string; creatorId?:string|null; mine?:boolean; localOnly?:boolean; recordId?:string|null; verified?:boolean; playbackId?:string|null; muxAssetId?:string|null; thumbnailUrl?:string|null; thumbnailTime?:number; createdAt?:string; publishedAt?:string|null; status?:"pending"|"published"|"failed"; failureReason?:string };
-type CommentT = { id:string; videoId:string; author:string; text:string; likes:number; time:string; recordId?:string|null };
+type CommentT = { id:string; videoId:string; author:string; text:string; likes:number; time:string; parentCommentId?:string|null; recordId?:string|null };
 type ToastT = { id:number; msg:string };
 type ReportT = { id:string; videoTitle:string; reason:string; time:string };
 type PlaybackEventType = "impression" | "play" | "progress" | "pause" | "complete" | "skip";
@@ -41,6 +41,18 @@ const GRADIENTS = [
   "linear-gradient(135deg,#FF7A18,#AF002D 60%,#1A0B2E)",
 ];
 const CATS = ["All","Music","Gaming","Tech","Vlogs","Education","Sports","Comedy"];
+const SEARCH_SUGGESTION_GROUPS = [
+  { title:"Trending searches", note:"Curated ideas · not live trends", icon:TrendingUp, searches:["Football highlights","AI tools","Latest discoveries"] },
+  { title:"Popular topics", note:"Explore a topic", icon:Compass, searches:["Technology","Music","Gaming"] },
+  { title:"Recommended searches", note:"Curated, not personalized", icon:Sparkles, searches:["Tutorials","Documentaries","AI tools","Latest discoveries"] },
+];
+const REMOTE_KEY_ROWS = [
+  ["1","2","3","4","5","6","7","8","9","0"],
+  ["Q","W","E","R","T","Y","U","I","O","P"],
+  ["A","S","D","F","G","H","J","K","L"],
+  ["Z","X","C","V","B","N","M","BACKSPACE"],
+  ["SPACE","CLEAR","DONE"],
+] as const;
 const MAX_THUMBNAIL_FILE_SIZE = 5 * 1024 * 1024;
 const MAX_THUMBNAIL_DATA_URL_LENGTH = 700_000;
 const DEVICE_VIDEOS_KEY = "looma_uploaded_videos";
@@ -315,7 +327,8 @@ function parseDurationSeconds(duration:string):number|null{
 }
 function initials(name:string){ return name.split(" ").map(p=>p[0]).slice(0,2).join("").toUpperCase(); }
 function makeId(prefix:string){ return `${prefix}${crypto.randomUUID()}`; }
-
+const recordedRecommendationImpressions = new Set<string>();
+const pendingRecommendationImpressions = new Set<string>();
 function TrackedMuxPlayer({video,sourceShelf,onViewCount}:{video:Video;sourceShelf:string|null;onViewCount:(views:number)=>void}){
   const playerRef=useRef<MuxPlayerRefAttributes|null>(null);
   const authClientRef=useRef<ReturnType<typeof createAuthClient>|null>(null);
@@ -501,7 +514,9 @@ function TrackedMuxPlayer({video,sourceShelf,onViewCount}:{video:Video;sourceShe
     poster={videoPosterUrl(video)}
     streamType="on-demand"
     autoPlay
-    className="h-full w-full"
+    defaultHiddenCaptions={false}
+    primaryColor="#A78BFA"
+    className="h-full w-full looma-caption-player"
     onPlay={handlePlay}
     onPlaying={handlePlaying}
     onTimeUpdate={handleTimeUpdate}
@@ -559,6 +574,12 @@ export default function App(){
   const [view,setView]=useState("home");
   const [search,setSearch]=useState("");
   const [searchOpen,setSearchOpen]=useState(false);
+  const [searchFocused,setSearchFocused]=useState(false);
+  const [showRemoteKeyboard,setShowRemoteKeyboard]=useState(false);
+  const [databaseSearchResults,setDatabaseSearchResults]=useState<Video[]|null>(null);
+  const [searchLoading,setSearchLoading]=useState(false);
+  const [searchError,setSearchError]=useState("");
+  const [searchRequestQuery,setSearchRequestQuery]=useState("");
   const [cat,setCat]=useState("All");
   const [dark,setDark]=useState(true);
   const [sidebarOpen,setSidebarOpen]=useState(false);
@@ -580,10 +601,21 @@ export default function App(){
   const [playlists,setPlaylists]=useState<Playlist[]>([]);
   const [profile,setProfile]=useState({displayName:"You — Creator", username:"you_on_looma", bio:"Creator on Looma. Nairobi stories, tech builds and good food."});
   const [profileSaved,setProfileSaved]=useState(false);
-  const [notifications,setNotifications]=useState<{id:string;text:string;time:string;read:boolean}[]>([]);
+  const [notifications,setNotifications]=useState<{
+    id:string;
+    type:string;
+    title:string;
+    body:string;
+    href:string;
+    is_read:boolean;
+    created_at:string;
+  }[]>([]);
+  const [unreadNotificationCount,setUnreadNotificationCount]=useState(0);
   const [reports,setReports]=useState<ReportT[]>([{id:"r1",videoTitle:"FIFA 26 Career Mode — Building Gor Mahia Into Champions",reason:"Misleading title",time:"Today"}]);
   const [toasts,setToasts]=useState<ToastT[]>([]);
   const [commentText,setCommentText]=useState("");
+  const [replyingTo,setReplyingTo]=useState<CommentT|null>(null);
+  const [expandedReplies,setExpandedReplies]=useState<Set<string>>(()=>new Set());
   const [showPlaylistPicker,setShowPlaylistPicker]=useState(false);
   const [newPlaylistName,setNewPlaylistName]=useState("");
   const [reportReason,setReportReason]=useState("Misleading title");
@@ -624,11 +656,51 @@ export default function App(){
   const [heroIdx,setHeroIdx]=useState(0);
   const [heroPreviewId,setHeroPreviewId]=useState<string|null>(null);
   const [detail,setDetail]=useState<Video|null>(null);
+  const headerRef=useRef<HTMLElement|null>(null);
+  const searchPanelRef=useRef<HTMLDivElement|null>(null);
+  const searchInputRef=useRef<HTMLInputElement|null>(null);
+  const remoteKeyboardToggleRef=useRef<HTMLButtonElement|null>(null);
+  const remoteKeyboardFirstKeyRef=useRef<HTMLButtonElement|null>(null);
+  const remoteKeyboardKeyRefs=useRef<Array<Array<HTMLButtonElement|null>>>([]);
   const scrollCuePlayedRef=useRef(false);
   const scrollAudioRef=useRef<AudioContext|null>(null);
   const recommendationRequestRef=useRef(0);
   const lastRecommendationRequestKeyRef=useRef<string|null>(null);
   const toastId = useRef(1);
+  useEffect(()=>{
+    const header=headerRef.current;
+    if(!header) return;
+
+    const updateHeaderHeight=()=>{
+      document.documentElement.style.setProperty(
+        "--looma-header-height",
+        `${header.getBoundingClientRect().height}px`,
+      );
+    };
+
+    updateHeaderHeight();
+    const observer=new ResizeObserver(updateHeaderHeight);
+    observer.observe(header);
+
+    return ()=>{
+      observer.disconnect();
+      document.documentElement.style.removeProperty("--looma-header-height");
+    };
+  },[]);
+  useEffect(()=>{
+    const handlePointerDown=(event:PointerEvent)=>{
+      if(event.target instanceof Node&&!searchPanelRef.current?.contains(event.target)){
+        setSearchFocused(false);
+        setShowRemoteKeyboard(false);
+      }
+    };
+    document.addEventListener("pointerdown",handlePointerDown);
+    return ()=>document.removeEventListener("pointerdown",handlePointerDown);
+  },[]);
+  useEffect(()=>{
+    if(showRemoteKeyboard) remoteKeyboardFirstKeyRef.current?.focus();
+  },[showRemoteKeyboard]);
+
   useEffect(()=>{
     const params=new URLSearchParams(window.location.search);
     const requestedView=params.get("view");
@@ -663,6 +735,8 @@ export default function App(){
     let currentUserId:string|null|undefined;
     const clearAccount=()=>{
       setAccountUserId(null);
+      setNotifications([]);
+      setUnreadNotificationCount(0);
       setLiked(new Set());
       setSubs(new Set());
       setWatchLater(new Set());
@@ -757,6 +831,85 @@ export default function App(){
     };
   },[]);
 
+  useEffect(()=>{
+    if(!accountUserId){
+      setNotifications([]);
+      setUnreadNotificationCount(0);
+      return;
+    }
+
+    let cancelled=false;
+
+    const loadNotifications=async()=>{
+      try{
+        const response=await fetch("/api/notifications",{credentials:"same-origin"});
+        const result=await response.json();
+
+        if(!response.ok) throw new Error(result.error||"Could not load notifications");
+        if(cancelled) return;
+
+        setNotifications(Array.isArray(result.notifications)?result.notifications:[]);
+        setUnreadNotificationCount(
+          typeof result.unreadCount==="number"?result.unreadCount:0
+        );
+      }catch(error){
+        if(!cancelled){
+          console.error("Could not load LOOMA notifications",error);
+        }
+      }
+    };
+
+    void loadNotifications();
+
+    return ()=>{cancelled=true;};
+  },[accountUserId,showNotif]);
+
+  async function markNotificationRead(id:string){
+    const notification=notifications.find(item=>item.id===id);
+    if(!notification||notification.is_read) return;
+
+    try{
+      const response=await fetch("/api/notifications",{
+        method:"PATCH",
+        credentials:"same-origin",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id}),
+      });
+      const result=await response.json();
+
+      if(!response.ok) throw new Error(result.error||"Could not update notification");
+
+      setNotifications(current=>current.map(item=>
+        item.id===id?{...item,is_read:true}:item
+      ));
+      setUnreadNotificationCount(current=>Math.max(0,current-1));
+    }catch(error){
+      toast(error instanceof Error?error.message:"Could not update notification");
+    }
+  }
+
+  async function markAllNotificationsRead(){
+    if(unreadNotificationCount===0) return;
+
+    try{
+      const response=await fetch("/api/notifications",{
+        method:"PATCH",
+        credentials:"same-origin",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({markAll:true}),
+      });
+      const result=await response.json();
+
+      if(!response.ok) throw new Error(result.error||"Could not update notifications");
+
+      setNotifications(current=>current.map(item=>({...item,is_read:true})));
+      setUnreadNotificationCount(0);
+      toast("All notifications marked read");
+    }catch(error){
+      toast(error instanceof Error?error.message:"Could not update notifications");
+    }
+  }
+
   const toast=(msg:string)=>{ const id=toastId.current++; setToasts(t=>[...t,{id,msg}]); setTimeout(()=>setToasts(t=>t.filter(x=>x.id!==id)),3200); };
   function playPreviewTone(){ try{ type AudioContextConstructor = typeof AudioContext & { webkitAudioContext?: typeof AudioContext }; const AudioContextClass = (window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) as AudioContextConstructor | undefined; if(!AudioContextClass) return; const ctx=new AudioContextClass(); const osc=ctx.createOscillator(); const gain=ctx.createGain(); osc.connect(gain); gain.connect(ctx.destination); osc.type="sine"; osc.frequency.setValueAtTime(392, ctx.currentTime); osc.frequency.setValueAtTime(523.25, ctx.currentTime+0.18); osc.frequency.setValueAtTime(659.25, ctx.currentTime+0.36); gain.gain.setValueAtTime(0.0001, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(0.07, ctx.currentTime+0.05); gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime+0.65); osc.start(); osc.stop(ctx.currentTime+0.7); setTimeout(()=>{ try{ctx.close();}catch{} }, 800); }catch{} }
   const visibleVideos = useMemo(()=> videos.filter(v=>!deletedIds.has(v.id)&&v.status!=="pending"&&v.status!=="failed"),[videos,deletedIds]);
@@ -777,11 +930,93 @@ export default function App(){
     return ()=>window.removeEventListener("popstate",openUrlVideo);
   },[catalogueReady,visibleVideos]);
   const selected = visibleVideos.find(v=>v.id===selectedId) || visibleVideos[0];
+  useEffect(()=>{
+    const query=search.trim();
+    let cancelled=false;
+    const timer=window.setTimeout(async()=>{
+      if(!query){
+        setDatabaseSearchResults(null);
+        setSearchLoading(false);
+        setSearchError("");
+        setSearchRequestQuery("");
+        return;
+      }
+
+      setSearchRequestQuery(query);
+      setSearchLoading(true);
+      setSearchError("");
+      try{
+        const response=await fetch(`/api/search?q=${encodeURIComponent(query)}&limit=50`);
+        const result=await response.json();
+
+        if(!response.ok) throw new Error(result.error||"Search is temporarily unavailable.");
+
+        if(!cancelled){
+          setDatabaseSearchResults(Array.isArray(result.videos)?result.videos:[]);
+        }
+      }catch(error){
+        if(!cancelled){
+          setSearchError(error instanceof Error?error.message:"Search is temporarily unavailable.");
+          setDatabaseSearchResults([]);
+        }
+      }finally{
+        if(!cancelled) setSearchLoading(false);
+      }
+    },300);
+
+    return ()=>{
+      cancelled=true;
+      window.clearTimeout(timer);
+    };
+  },[search]);
+
+  const isSearchLoading=searchLoading||(Boolean(search.trim())&&searchRequestQuery!==search.trim());
   const filtered = useMemo(()=>{
-    const q=search.trim().toLowerCase();
-    return visibleVideos.filter(v=> (cat==="All"||v.category===cat) && (!q || v.title.toLowerCase().includes(q) || v.creator.toLowerCase().includes(q) || v.category.toLowerCase().includes(q)));
-  },[visibleVideos,cat,search]);
-  const unread = notifications.filter(n=>!n.read).length;
+    const source=search.trim()?databaseSearchResults??[]:visibleVideos;
+    return source.filter(v=>cat==="All"||v.category===cat);
+  },[visibleVideos,databaseSearchResults,search,cat]);
+  const searchRecommendations=useMemo(()=>{
+    const query=search.trim().toLowerCase();
+    if(!query) return [];
+
+    const queryWords=query.split(/\s+/).filter(Boolean);
+    const catalogue=[...new Map([...visibleVideos,...(databaseSearchResults??[])].map(video=>[video.id,video])).values()];
+    const candidates=[
+      ...catalogue.flatMap(video=>[
+        {term:video.title,detail:`${video.creator} · ${video.category}`},
+        {term:video.creator,detail:"Creator"},
+        {term:video.category,detail:"Topic"},
+      ]),
+      ...SEARCH_SUGGESTION_GROUPS.flatMap(group=>group.searches.map(term=>({term,detail:group.title}))),
+    ];
+    const scored=new Map<string,{term:string;detail:string;score:number}>();
+
+    for(const candidate of candidates){
+      const term=candidate.term.trim();
+      const normalized=term.toLowerCase();
+      if(!term||normalized===query) continue;
+
+      const searchable=`${normalized} ${candidate.detail.toLowerCase()}`;
+      const words=searchable.split(/[^a-z0-9]+/).filter(Boolean);
+      let score=0;
+      if(normalized.startsWith(query)) score=1000;
+      else if(normalized.includes(query)) score=900-normalized.indexOf(query);
+      else if(searchable.includes(query)) score=800-searchable.indexOf(query);
+      else{
+        const matchedWords=queryWords.filter(word=>words.some(candidateWord=>candidateWord.startsWith(word)||candidateWord.includes(word))).length;
+        if(matchedWords===queryWords.length) score=700+matchedWords;
+        else if(queryWords.length>1&&matchedWords>0) score=300+matchedWords;
+      }
+
+      if(!score) continue;
+      const key=normalized;
+      const existing=scored.get(key);
+      if(!existing||score>existing.score) scored.set(key,{term,detail:candidate.detail,score});
+    }
+
+    return [...scored.values()].sort((a,b)=>b.score-a.score).slice(0,6);
+  },[search,visibleVideos,databaseSearchResults]);
+  const unread = unreadNotificationCount;
   const recommendationRequestBody = useMemo(()=>JSON.stringify({
     videos:visibleVideos.map(({id,category,creator,creatorId,views,likes})=>({id,category,creator,creatorId,views,likes})),
   }),[visibleVideos]);
@@ -825,21 +1060,22 @@ export default function App(){
       .catch(error=>toast(error instanceof Error?error.message:"Saved device videos could not be loaded"));
   },[accountUserId]);
 
-  const selectedVideoId=selected?.id;
+  const selectedCommentVideoId=selected?.recordId??null;
   useEffect(()=>{
-    if(!selectedVideoId) return;
+    if(!selectedCommentVideoId) return;
     let active=true;
-    requestComments(selectedVideoId).then(result=>{
+    requestComments(selectedCommentVideoId).then(result=>{
       if(!active||!result||typeof result!=="object"||!("comments" in result)||!Array.isArray(result.comments)) return;
       const loaded=result.comments.filter((item):item is CommentT=>
         Boolean(item&&typeof item==="object"&&"id" in item&&typeof item.id==="string"&&"videoId" in item&&
           typeof item.videoId==="string"&&"author" in item&&typeof item.author==="string"&&"text" in item&&
-          typeof item.text==="string"&&"likes" in item&&typeof item.likes==="number"&&"time" in item&&typeof item.time==="string"),
+          typeof item.text==="string"&&"likes" in item&&typeof item.likes==="number"&&"time" in item&&typeof item.time==="string"&&
+          (!("parentCommentId" in item)||item.parentCommentId===null||typeof item.parentCommentId==="string")),
       );
-      setComments(current=>[...current.filter(comment=>comment.videoId!==selectedVideoId),...loaded]);
+      setComments(current=>[...current.filter(comment=>comment.videoId!==selectedCommentVideoId),...loaded]);
     }).catch(error=>console.error("Could not load LOOMA comments",error));
     return ()=>{active=false;};
-  },[selectedVideoId]);
+  },[selectedCommentVideoId]);
 
   useEffect(()=>{
     if(authStatus!=="ready" || !catalogueReady || !visibleVideos.length) return;
@@ -922,8 +1158,7 @@ export default function App(){
     try{await requestAccountApi({action:adding?"follow":"unfollow",creatorId:video.creatorId});}
     catch(error){toast(error instanceof Error?error.message:"Could not update follows");return;}
     setSubs(current=>{const next=new Set(current);if(adding) next.add(video.creatorId!); else next.delete(video.creatorId!);return next;});
-    if(adding) setNotifications(n=>[{id:makeId("n"),text:`You followed ${video.creator}. New uploads will appear here.`,time:"Just now",read:false},...n]);
-    toast(adding?`Following ${video.creator}`:`Unfollowed ${video.creator}`);
+     toast(adding?`Following ${video.creator}`:`Unfollowed ${video.creator}`);
   }
   async function toggleWatchLater(id:string){
     if(!accountUserId){toast("Sign in to save videos");return;}
@@ -937,14 +1172,24 @@ export default function App(){
   async function addComment(){
     if(!commentText.trim() || !selected) return;
     if(!accountUserId){toast("Sign in to comment");return;}
+    if(!selected.recordId || selected.status!=="published"){
+      toast("Comments are available on published videos");
+      return;
+    }
+    const parent = replyingTo;
     try{
-      const result=await requestComments(selected.id,{videoId:selected.id,text:commentText.trim()});
+      const result=await requestComments(selected.recordId,{
+        videoId:selected.recordId,
+        text:commentText.trim(),
+        parentCommentId:parent?.id??null,
+      });
       if(!result||typeof result!=="object"||!("comment" in result)||!result.comment||typeof result.comment!=="object"||!("id" in result.comment)||typeof result.comment.id!=="string") throw new Error("Comment response was invalid");
       const comment=result.comment as CommentT;
       setComments(cs=>[comment,...cs.filter(item=>item.id!==comment.id)]);
+      if(parent) setExpandedReplies(current=>new Set(current).add(parent.id));
       setCommentText("");
-      setNotifications(n=>[{id:makeId("n"),text:`${comment.author} commented on “${selected.title}”.`,time:"Just now",read:false},...n]);
-      toast("Comment posted");
+      setReplyingTo(null);
+       toast(parent?"Reply posted":"Comment posted");
     }catch(error){toast(error instanceof Error?error.message:"Could not post comment");}
   }
 
@@ -969,8 +1214,7 @@ export default function App(){
       setPendingUploads(current=>current.filter(item=>item.recordId!==upload.recordId));
       setLastPublishedId(video.id);
       setBackendNote("");
-      setNotifications(current=>[{id:makeId("n"),text:`${video.creator} published “${video.title}”.`,time:"Just now",read:false},...current]);
-      if(updateModal) setUploadStage("done");
+       if(updateModal) setUploadStage("done");
       return "published";
     }
     if(statusResult.status==="failed"){
@@ -1332,8 +1576,149 @@ export default function App(){
   const navGroups=[{label:"Discover",items:navItems.slice(0,4)},{label:"Your library",items:navItems.slice(4,8)},{label:"Creator tools",items:navItems.slice(8)}];
   const topLinks=[{k:"home",label:"Home"},{k:"discover",label:"Discover"},{k:"categories",label:"Categories"},{k:"later",label:"My List"}];
 
+const recordedRecommendationImpressions = new Set<string>();
+
+function RecommendationImpression({video}: {video: Video}) {
+  const cardRef = useRef<HTMLDivElement|null>(null);
+
+  useEffect(() => {
+    const element = cardRef.current;
+    if (!element || recordedRecommendationImpressions.has(video.id)) return;
+
+    let timer: ReturnType<typeof setTimeout>|null = null;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+        if (timer === null) {
+          timer = setTimeout(async () => {
+            if (recordedRecommendationImpressions.has(video.id)) return;
+
+            recordedRecommendationImpressions.add(video.id);
+
+            try {
+              const client = createAuthClient();
+              const {data, error} = await client.auth.getSession();
+              if (error) throw error;
+              if (!data.session) return;
+
+              const response = await fetch("/api/looma/video-events", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                  eventType: "impression",
+                  videoId: video.id,
+                  catalogueRecordId: video.recordId ?? video.id,
+                  playbackPositionSeconds: 0,
+                  watchedSeconds: 0,
+                  durationSeconds: null,
+                  completionRatio: 0,
+                  recommendationSourceShelf: "Recommended for You",
+                }),
+              });
+
+              if (!response.ok && response.status !== 401) {
+                throw new Error(`Impression tracking failed (${response.status})`);
+              }
+            } catch (error) {
+              recordedRecommendationImpressions.delete(video.id);
+              console.warn("Could not save recommendation impression", error);
+            }
+          }, 1000);
+        }
+      } else if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }, {threshold: [0, 0.5, 1]});
+
+    observer.observe(element);
+
+    return () => {
+      observer.disconnect();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [video.id, video.recordId]);
+
+  return <div ref={cardRef} className="contents" />;
+}
+
   function NetflixCard({v, widthClass="w-[240px] sm:w-[280px]", sourceShelf}:{v:Video; widthClass?:string; sourceShelf?:string}){
-    return <article className={`group relative shrink-0 snap-start transition-transform duration-300 ease-out lg:hover:z-20 lg:hover:scale-[1.06] ${widthClass}`}>
+        const impressionRef = useRef<HTMLElement | null>(null);
+
+    useEffect(() => {
+      if (sourceShelf !== "Recommended for You") return;
+
+      const element = impressionRef.current;
+      if (!element) return;
+
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+          if (timer === null) {
+            timer = setTimeout(() => {
+              void (async () => {
+                const id = v.id;
+
+                if (
+                  recordedRecommendationImpressions.has(id) ||
+                  pendingRecommendationImpressions.has(id)
+                ) return;
+
+                pendingRecommendationImpressions.add(id);
+
+                try {
+                  const client = createAuthClient();
+                  const { data, error } = await client.auth.getSession();
+
+                  if (error) throw error;
+                  if (!data.session) return;
+
+                  const response = await fetch("/api/looma/video-events", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      eventType: "impression",
+                      videoId: id,
+                      catalogueRecordId: v.recordId ?? id,
+                      playbackPositionSeconds: 0,
+                      watchedSeconds: 0,
+                      durationSeconds: null,
+                      completionRatio: 0,
+                      recommendationSourceShelf: "Recommended for You",
+                    }),
+                    signal: AbortSignal.timeout(8000),
+                  });
+
+                  if (!response.ok) {
+                    throw new Error(`Impression request failed: ${response.status}`);
+                  }
+
+                  recordedRecommendationImpressions.add(id);
+                } catch (error) {
+                  console.warn("Recommendation impression failed:", error);
+                } finally {
+                  pendingRecommendationImpressions.delete(id);
+                }
+              })();
+            }, 1000);
+          }
+        } else if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      }, { threshold: [0, 0.5, 1] });
+
+      observer.observe(element);
+
+      return () => {
+        observer.disconnect();
+        if (timer !== null) clearTimeout(timer);
+      };
+    }, [sourceShelf, v.id, v.recordId]);
+   return <article ref={impressionRef} className={`group relative shrink-0 snap-start transition-transform duration-300 ease-out lg:hover:z-20 lg:hover:scale-[1.06] ${widthClass}`}>
       <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black text-left shadow-lg transition-[border-radius,box-shadow] duration-300 group-hover:rounded-2xl group-hover:border-white/20 group-hover:shadow-[0_20px_50px_rgba(0,0,0,.55)]" style={videoCoverStyle(v)}>
         <button type="button" aria-label={`Preview ${v.title}`} onClick={()=>{if(view==="home")setHeroPreviewId(v.id);else setDetail(v);}} className="absolute inset-0 z-0 cursor-pointer bg-transparent"/>
         <span className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-t from-black via-black/10 to-black/15 transition-colors duration-300 group-hover:from-black/95"/>
@@ -1357,47 +1742,82 @@ export default function App(){
   }
   function Row({title, list, numbered=false, icon, emptyMessage}:{title:string; list:Video[]; numbered?:boolean; icon?:React.ReactNode; emptyMessage?:string}){
     if(!list.length && !emptyMessage) return null;
-    return <section className="mt-8 sm:mt-11"><div className="mb-4 flex items-center justify-between px-1"><h2 className="flex items-center gap-2 text-base font-bold tracking-tight sm:text-lg">{icon}{title}</h2><span className="text-xs text-[var(--muted)]">{list.length ? `${list.length} titles` : ""}</span></div>{list.length ? <div className="row-scroll no-scrollbar flex gap-3 overflow-x-auto pb-4 pt-1 sm:gap-4">{list.map((v,i)=> numbered ? <div key={v.id} className="flex shrink-0 snap-start items-end"><span className="hero-title -mr-2 hidden text-[92px] leading-none text-transparent sm:block" style={{WebkitTextStroke:"2px #7C5CFF"}}>{i+1}</span><NetflixCard v={v} widthClass="w-[210px] sm:w-[240px]" sourceShelf={title}/></div> : <NetflixCard key={v.id} v={v} sourceShelf={title}/>)}</div> : <p className="px-1 pb-4 text-sm text-[var(--muted)]">{emptyMessage}</p>}</section>;
+    return <section className="mt-9 border-t border-white/[0.055] pt-5 sm:mt-12 sm:pt-6"><div className="mb-4 flex items-center justify-between px-1"><h2 className="flex items-center gap-2 text-base font-extrabold tracking-tight text-[#E8EAF3] sm:text-lg">{icon}{title}</h2><span className="text-[11px] font-medium tracking-wide text-[#A1A8BC]">{list.length ? `${list.length} titles` : ""}</span></div>{list.length ? <div className="row-scroll no-scrollbar flex gap-3 overflow-x-auto pb-4 pt-1 sm:gap-4">{list.map((v,i)=> numbered ? <div key={v.id} className="flex shrink-0 snap-start items-end"><span className="hero-title -mr-2 hidden text-[92px] leading-none text-transparent sm:block" style={{WebkitTextStroke:"2px #7546E8"}}>{i+1}</span><NetflixCard v={v} widthClass="w-[210px] sm:w-[240px]" sourceShelf={title}/></div> : <NetflixCard key={v.id} v={v} sourceShelf={title}/>)}</div> : <p className="px-1 pb-4 text-sm text-[var(--muted)]">{emptyMessage}</p>}</section>;
   }
   function Empty({title,body}:{title:string;body:string}){
     return <div className="flex flex-col items-center rounded-3xl border border-dashed border-[var(--line)] bg-[var(--surface)] px-6 py-14 text-center"><Image src={logoUrl} alt="Looma" width={64} height={64} className="h-16 w-16 rounded-2xl object-cover"/><h3 className="mt-4 text-xl font-black">{title}</h3><p className="mt-2 max-w-md text-sm text-[var(--muted)]">{body}</p><button onClick={()=>setView("home")} className="mt-5 rounded-full bg-[var(--primary)] px-5 py-2.5 text-sm font-bold text-white">Explore videos</button></div>;
   }
   function Grid({list}:{list:Video[]}){ return list.length? <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{list.map(v=><NetflixCard key={v.id} v={v} widthClass="w-full"/>)}</div> : <Empty title="Nothing here yet" body="This shelf is waiting for its first video. Publish something, like a video, or follow a creator to fill it."/>; }
+  function navigateRemoteKeyboard(event:React.KeyboardEvent<HTMLDivElement>){
+    if(event.key==="Escape"){
+      setShowRemoteKeyboard(false);
+      window.requestAnimationFrame(()=>remoteKeyboardToggleRef.current?.focus());
+      return;
+    }
+
+    const active=document.activeElement;
+    if(!(active instanceof HTMLElement)) return;
+    const row=Number(active.dataset.remoteRow);
+    const column=Number(active.dataset.remoteColumn);
+    if(!Number.isInteger(row)||!Number.isInteger(column)) return;
+
+    const rowDelta=event.key==="ArrowUp"?-1:event.key==="ArrowDown"?1:0;
+    const columnDelta=event.key==="ArrowLeft"?-1:event.key==="ArrowRight"?1:0;
+    if(!rowDelta&&!columnDelta) return;
+
+    event.preventDefault();
+    const nextRow=Math.max(0,Math.min(REMOTE_KEY_ROWS.length-1,row+rowDelta));
+    const nextColumn=Math.max(0,Math.min(REMOTE_KEY_ROWS[nextRow].length-1,column+columnDelta));
+    remoteKeyboardKeyRefs.current[nextRow]?.[nextColumn]?.focus();
+  }
+  function pressRemoteKeyboardKey(key:string){
+    if(key==="BACKSPACE"){
+      setSearch(value=>Array.from(value).slice(0,-1).join(""));
+    }else if(key==="SPACE"){
+      setSearch(value=>`${value} `);
+    }else if(key==="CLEAR"){
+      setSearch("");
+    }else if(key==="DONE"){
+      setShowRemoteKeyboard(false);
+      setSearchFocused(false);
+      window.requestAnimationFrame(()=>remoteKeyboardToggleRef.current?.focus());
+    }else{
+      setSearch(value=>`${value}${key.toLowerCase()}`);
+    }
+  }
   function GenreChips(){ return <div id="homepage-categories" className="mt-5 flex min-w-0 scroll-mt-24 items-center gap-2"><Filter className="h-4 w-4 shrink-0 text-[var(--muted)]"/><div className="no-scrollbar flex min-w-0 flex-1 gap-2 overflow-x-auto py-1">{CATS.map(c=><button key={c} onClick={()=>setCat(c)} className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium transition ${cat===c?"bg-white text-black":"border border-white/10 bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--surface2)] hover:text-white"}`}>{c}</button>)}</div><span className="hidden shrink-0 text-xs text-[var(--muted)] sm:inline">{filtered.length} videos</span></div>; }
   function Hero(){
     if(!heroVideo) return null;
     return <>
-    <div className="featured-preview-slot" aria-hidden="true"/>
-    <div className="featured-preview-fixed bg-[#0b0b12]">
-    <section key={heroVideo.id} id="homepage-featured" className="featured-preview-banner relative -mx-1 overflow-clip rounded-[2rem] border border-white/10 bg-[#0b0b12] shadow-2xl sm:-mx-2 lg:-mx-4">
-      <div className="relative min-h-[500px] w-full sm:min-h-[580px] lg:min-h-[min(76vh,760px)]" style={videoCoverStyle(heroVideo)}>
-        <div className="absolute inset-0 bg-gradient-to-r from-[#08070C] via-[#08070C]/65 to-transparent"/>
-        <div className="absolute inset-0 bg-gradient-to-t from-[#09090D] via-transparent to-black/10"/>
+    <section key={heroVideo.id} id="homepage-featured" className="featured-preview-sticky -mx-1 overflow-clip rounded-[1.5rem] border border-violet-400/25 bg-[#080611] shadow-[0_20px_70px_rgba(91,33,182,0.22)] sm:-mx-2 lg:-mx-4"
+      style={{ position: "sticky", top: "calc(var(--safe-area-inset-top) + var(--looma-header-height, 105px))" }}>
+      <div className="relative flex min-h-[390px] w-full flex-col sm:min-h-[460px] lg:min-h-[min(58vh,560px)]" style={videoCoverStyle(heroVideo)}>
+        <div className="absolute inset-0 bg-gradient-to-r from-[#05030d] via-[#08070C]/75 to-transparent"/>
+        <div className="absolute inset-0 bg-gradient-to-t from-[#07040f]/95 via-[#09090D]/15 to-black/20"/>
         <button aria-label="Previous featured video" onClick={()=>{setHeroPreviewId(null);setHeroIdx((heroIdx-1+visibleVideos.length)%visibleVideos.length);}} className="absolute left-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/35 text-white backdrop-blur transition hover:bg-[var(--primary)] sm:left-5 sm:h-12 sm:w-12"><ChevronLeft className="h-6 w-6"/></button>
         <button aria-label="Next featured video" onClick={()=>{setHeroPreviewId(null);setHeroIdx((heroIdx+1)%visibleVideos.length);}} className="absolute right-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/35 text-white backdrop-blur transition hover:bg-[var(--primary)] sm:right-5 sm:h-12 sm:w-12"><ChevronRight className="h-6 w-6"/></button>
-        <div className="absolute inset-x-0 bottom-0 z-[5] px-6 pb-8 sm:px-12 sm:pb-12 lg:px-16">
+        <div className="relative z-[5] mt-auto max-w-4xl px-6 py-7 sm:px-10 sm:py-9 lg:px-14 lg:py-11">
           <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.25em] text-violet-200"><span className="h-5 w-1 rounded-full bg-[var(--primary)]"/> LOOMA ORIGINAL · FEATURED</span>
-          <h1 className="mt-4 max-w-3xl text-[clamp(32px,6.6vw,76px)] font-black leading-[0.98] tracking-[-0.045em] text-white [overflow-wrap:anywhere]">{heroVideo.title}</h1>
-          <p className="mt-4 max-w-xl text-sm leading-relaxed text-white/75 sm:text-base [overflow-wrap:anywhere]">{heroVideo.desc}</p>
-          <p className="mt-3 text-xs font-bold uppercase tracking-widest text-white/55">{heroVideo.creator} <span className="px-1 text-violet-300">•</span> {heroVideo.category} <span className="px-1 text-violet-300">•</span> {heroVideo.duration}</p>
+          <h1 className="mt-3 max-w-3xl text-[clamp(32px,5vw,66px)] font-black leading-[0.98] tracking-[-0.045em] text-white [overflow-wrap:anywhere]">{heroVideo.title}</h1>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/75 sm:text-base [overflow-wrap:anywhere]">{heroVideo.desc}</p>
+          <p className="mt-2 text-xs font-bold uppercase tracking-widest text-white/55">{heroVideo.creator} <span className="px-1 text-violet-300">•</span> {heroVideo.category} <span className="px-1 text-violet-300">•</span> {heroVideo.duration}</p>
           <div className="mt-2"><PublishedTime video={heroVideo}/></div>
-          <div className="mt-6 flex flex-wrap gap-3">
+          <div className="mt-5 flex flex-wrap gap-3">
             <button onClick={()=>openVideo(heroVideo,"featured_hero")} className="netflix-gradient flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-black text-white shadow-[0_12px_30px_rgba(168,85,247,.3)] transition hover:brightness-110"><Play className="h-4 w-4 fill-current"/> Watch Now</button>
             <button onClick={()=>setDetail(heroVideo)} className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-bold text-white backdrop-blur transition hover:bg-white/20"><Info className="h-4 w-4"/> More Info</button>
             <button onClick={()=>toggleWatchLater(heroVideo.id)} className="flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-5 py-3 text-sm font-bold text-white backdrop-blur transition hover:bg-white/10">{watchLater.has(heroVideo.id)?<Check className="h-4 w-4"/>:<Plus className="h-4 w-4"/>} My List</button>
           </div>
-          <div className="mt-7 flex gap-1.5">{visibleVideos.slice(0,5).map((v,i)=><button key={v.id} aria-label={`Show featured ${i+1}`} onClick={()=>{setHeroPreviewId(null);setHeroIdx(i);}} className={`h-1 rounded-full transition-all ${heroVideo.id===v.id?"w-9 bg-violet-300":"w-5 bg-white/35"}`}/>)}</div>
+          <div className="mt-3 flex gap-1.5">{visibleVideos.slice(0,5).map((v,i)=><button key={v.id} aria-label={`Show featured ${i+1}`} onClick={()=>{setHeroPreviewId(null);setHeroIdx(i);}} className={`h-1 rounded-full transition-all ${heroVideo.id===v.id?"w-9 bg-violet-300":"w-5 bg-white/35"}`}/>)}</div>
         </div>
       </div>
     </section>
     <div className="-mx-1 sm:-mx-2 lg:-mx-4"><GenreChips/></div>
-    </div>
     </>;
   }
 
   return (
     <div data-safe-area-inset-root data-theme={dark?"dark":"light"} style={{boxSizing:"border-box", paddingTop:"var(--safe-area-inset-top)"}} className="looma-cinematic-glow min-h-[100dvh] text-[var(--text)]">
-      <header data-safe-area-sticky-top style={{top:"var(--safe-area-inset-top)"}} className="looma-header-fixed z-40 border-b border-[var(--line)] bg-[#0A0A0C]/95 text-white shadow-lg shadow-black/10 backdrop-blur-xl">
+      <header ref={headerRef} data-safe-area-sticky-top style={{top:"var(--safe-area-inset-top)"}} className="looma-header-fixed z-40 border-b border-[var(--line)] bg-[#0A0A0C]/95 text-white shadow-lg shadow-black/10 backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1500px] items-center gap-2 px-4 py-3 sm:gap-4 sm:px-6">
           <button className="rounded-full p-2 hover:bg-white/10 lg:hidden" aria-label="Menu" onClick={()=>setSidebarOpen(!sidebarOpen)}><Menu className="h-5 w-5"/></button>
           <button onClick={()=>{setView("home"); setSearch("");}} className="flex shrink-0 items-center gap-2.5"><Image src={logoUrl} alt="Looma logo" width={38} height={38} className="h-9 w-9 rounded-xl object-cover shadow"/><span className="text-xl font-black tracking-[0.12em] text-white">LOOMA<span className="text-violet-400">.</span><span className="mt-0.5 hidden text-[9px] font-medium tracking-[0.14em] text-white/45 sm:block">WATCH. CREATE. DISCOVER.</span></span></button>
@@ -1405,12 +1825,96 @@ export default function App(){
             {topLinks.map(item=><button key={item.k} onClick={()=>{if(item.k==="discover"||item.k==="categories"){setView("home");setSearch("");}else if(item.k==="later"){setSearch("");setView("later");}else{setSearch("");setView("home");}}} className={`rounded-full px-4 py-2 text-sm font-medium transition ${((item.k==="discover"||item.k==="categories")?view==="home"&&item.k==="discover":item.k===view)?"text-white":"text-white/55 hover:text-white"}`}>{item.label}</button>)}
           </nav>
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
-            <div className="flex items-center">
-              {searchOpen && <input autoFocus value={search} onChange={e=>{setSearch(e.target.value); if(view!=="home" && view!=="series" && view!=="films") setView("home");}} onKeyDown={event=>{if(event.key==="Escape"){setSearch("");setSearchOpen(false);}}} placeholder="Search videos, creators…" className="w-[150px] rounded-full border border-white/15 bg-white/[0.06] px-3 py-2 text-sm text-white outline-none placeholder:text-white/45 focus:border-violet-400 sm:w-56"/>}
-              <button onClick={()=>{setSearchOpen(!searchOpen);if(!searchOpen)setView("home");}} className="rounded-full p-2.5 text-white/70 transition hover:bg-white/10 hover:text-white" aria-label="Search"><Search className="h-5 w-5"/></button>
+            <div ref={searchPanelRef} className="relative flex items-center">
+              {searchOpen && <form
+                role="search"
+                onSubmit={event=>{event.preventDefault();setShowRemoteKeyboard(false);setSearchFocused(false);searchInputRef.current?.blur();}}
+                className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-[min(calc(100vw-2rem),32rem)] lg:relative lg:right-auto lg:top-auto lg:w-[min(34vw,30rem)]"
+              >
+                <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-[#111116] p-1.5 shadow-[0_12px_40px_rgba(0,0,0,.4)] transition focus-within:border-violet-400/70 focus-within:ring-2 focus-within:ring-violet-400/15">
+                  <Search aria-hidden="true" className="ml-2 h-5 w-5 shrink-0 text-violet-300"/>
+                  <input
+                    ref={searchInputRef}
+                    autoFocus
+                    value={search}
+                    readOnly={showRemoteKeyboard}
+                    onFocus={()=>setSearchFocused(true)}
+                    onChange={event=>{setSearch(event.target.value);setSearchFocused(true);if(view!=="home"&&view!=="series"&&view!=="films")setView("home");}}
+                    onKeyDown={event=>{if(event.key==="Escape"){setSearchFocused(false);setSearchOpen(false);setShowRemoteKeyboard(false);searchInputRef.current?.blur();}}}
+                    aria-label="Search videos and creators"
+                    aria-controls="looma-search-suggestions"
+                    placeholder="Search videos, creators…"
+                    className="min-w-0 flex-1 bg-transparent px-1 py-2.5 text-sm text-white outline-none placeholder:text-white/40"
+                  />
+                  <button
+                    ref={remoteKeyboardToggleRef}
+                    type="button"
+                    onClick={()=>setShowRemoteKeyboard(open=>!open)}
+                    aria-label={showRemoteKeyboard?"Close remote keyboard":"Open remote keyboard"}
+                    aria-pressed={showRemoteKeyboard}
+                    className={`flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition ${showRemoteKeyboard?"border-violet-300/30 bg-violet-400/15 text-violet-100":"border-white/[0.07] text-white/55 hover:bg-white/[0.08] hover:text-white"}`}
+                  ><Keyboard className="h-4 w-4"/><span className="hidden sm:inline">Remote</span></button>
+                  {search&&<button type="button" onClick={()=>{setSearch("");setSearchFocused(true);searchInputRef.current?.focus();}} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white/50 transition hover:bg-white/[0.08] hover:text-white" aria-label="Clear search"><X className="h-4 w-4"/></button>}
+                  <button type="submit" className="flex h-10 shrink-0 items-center gap-2 rounded-xl bg-violet-500 px-3 text-xs font-bold text-white shadow-lg shadow-violet-950/30 transition hover:bg-violet-400" aria-label="Search videos"><Search className="h-4 w-4"/><span className="hidden sm:inline">Search</span></button>
+                </div>
+                {searchFocused&&!showRemoteKeyboard&&<div id="looma-search-suggestions" className="absolute inset-x-0 top-[calc(100%+0.5rem)] max-h-[min(70vh,30rem)] overflow-y-auto rounded-2xl border border-white/10 bg-[#111116]/[.98] p-4 shadow-[0_24px_70px_rgba(0,0,0,.55)] backdrop-blur-xl">
+                  {search.trim()?<section>
+                    <div className="mb-3 flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-violet-300"/>
+                      <h3 className="text-xs font-bold text-white">Recommended for “{search.trim()}”</h3>
+                      <span className="ml-auto text-[10px] text-white/35">Related videos and topics</span>
+                    </div>
+                    {searchRecommendations.length?<div className="space-y-1">
+                      {searchRecommendations.map(suggestion=><button key={suggestion.term} type="button" onClick={()=>{setSearch(suggestion.term);setSearchFocused(false);if(view!=="home")setView("home");}} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-white/[0.06]">
+                        <Search className="h-4 w-4 shrink-0 text-violet-300"/>
+                        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-white/85">{suggestion.term}</span><span className="block truncate text-[11px] text-white/40">{suggestion.detail}</span></span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-white/30"/>
+                      </button>)}
+                    </div>:<p className="py-2 text-xs text-white/45">{isSearchLoading?"Looking for related videos and topics…":"No close matches yet. Try a related topic like Technology, Music, or Gaming."}</p>}
+                  </section>:<>
+                    {SEARCH_SUGGESTION_GROUPS.map(group=>{
+                      const Icon=group.icon;
+                      return <section key={group.title} className="not-first:mt-4">
+                        <div className="mb-2 flex items-center gap-2">
+                          <Icon className="h-4 w-4 text-violet-300"/>
+                          <h3 className="text-xs font-bold text-white">{group.title}</h3>
+                          <span className="ml-auto text-[10px] text-white/35">{group.note}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {group.searches.map(suggestion=><button key={suggestion} type="button" onClick={()=>{setSearch(suggestion);setSearchFocused(false);if(view!=="home")setView("home");}} className="inline-flex items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.035] px-3 py-2 text-left text-xs font-medium text-white/70 transition hover:border-violet-300/30 hover:bg-violet-400/10 hover:text-white"><Search className="h-3 w-3 text-white/35"/>{suggestion}</button>)}
+                        </div>
+                      </section>;
+                    })}
+                    <p className="mt-4 border-t border-white/[0.07] pt-3 text-[11px] leading-relaxed text-white/45">Using a remote? Open Remote keyboard, then use the arrow keys to choose letters and Select to enter them.</p>
+                  </>}
+                </div>}
+                {showRemoteKeyboard&&<div role="group" aria-label="Remote search keyboard" onKeyDown={navigateRemoteKeyboard} className="absolute inset-x-0 top-[calc(100%+0.5rem)] rounded-2xl border border-white/10 bg-[#111116]/[.98] p-3 shadow-[0_24px_70px_rgba(0,0,0,.55)] backdrop-blur-xl sm:p-4">
+                  <div className="mb-3 flex items-center gap-2 text-[11px] text-white/45"><Keyboard className="h-4 w-4 text-violet-300"/><span>Use arrows to move · Select to enter</span></div>
+                  <div className="space-y-1.5">
+                    {REMOTE_KEY_ROWS.map((row,rowIndex)=><div key={rowIndex} className="flex justify-center gap-1 sm:gap-1.5">
+                      {row.map((key,columnIndex)=>{
+                        const action=["BACKSPACE","SPACE","CLEAR","DONE"].includes(key);
+                        const label=key==="BACKSPACE"?"Backspace":key==="SPACE"?"Space":key==="CLEAR"?"Clear search":key==="DONE"?"Done":`Enter ${key}`;
+                        const text=key==="BACKSPACE"?"⌫":key==="SPACE"?"Space":key==="CLEAR"?"Clear":key==="DONE"?"Done":key;
+                        return <button
+                          key={key}
+                          ref={button=>{remoteKeyboardKeyRefs.current[rowIndex]??=[];remoteKeyboardKeyRefs.current[rowIndex][columnIndex]=button;if(rowIndex===0&&columnIndex===0)remoteKeyboardFirstKeyRef.current=button;}}
+                          type="button"
+                          data-remote-row={rowIndex}
+                          data-remote-column={columnIndex}
+                          aria-label={label}
+                          onClick={()=>pressRemoteKeyboardKey(key)}
+                          className={`flex h-10 min-w-0 flex-1 items-center justify-center rounded-lg border font-semibold transition focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-300 ${action?"max-w-[72px] border-white/[0.12] bg-white/[0.07] px-1 text-[10px] text-white/75 sm:text-xs":"max-w-10 border-white/[0.07] bg-white/[0.035] text-sm text-white hover:bg-violet-400/15 hover:text-white"}`}
+                        >{text}</button>;
+                      })}
+                    </div>)}
+                  </div>
+                </div>}
+              </form>}
+              <button onClick={()=>{if(searchOpen){setSearchOpen(false);setSearchFocused(false);setShowRemoteKeyboard(false);}else{setSearchOpen(true);setSearchFocused(true);setView("home");}}} className={`rounded-full p-2.5 transition ${searchOpen?"bg-violet-400/15 text-violet-200":"text-white/70 hover:bg-white/10 hover:text-white"}`} aria-label={searchOpen?"Close search":"Open search"} aria-expanded={searchOpen}><Search className="h-5 w-5"/></button>
             </div>
-            <div className="relative"><button onClick={()=>{setShowNotif(!showNotif); setShowAvatar(false);}} className="relative rounded-full p-2.5 text-white/70 transition hover:bg-white/10 hover:text-white" aria-label="Notifications"><Bell className="h-5 w-5"/>{hydrated&&unread>0 && <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">{unread}</span>}</button>
-              {showNotif && <div className="absolute right-0 top-12 w-[min(360px,90vw)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl"><div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3"><div><p className="font-black">Notifications</p><p className="text-xs text-[var(--muted)]">{unread} unread</p></div><button onClick={()=>{setNotifications(n=>n.map(x=>({...x,read:true}))); toast("All notifications marked read");}} className="text-xs font-bold text-[#A855F7]">Mark all read</button></div><div className="max-h-80 overflow-y-auto">{notifications.map(n=><div key={n.id} className="flex gap-3 px-4 py-3 hover:bg-[var(--surface2)]"><span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.read?"bg-transparent":"bg-[var(--primary)]"}`}/><div><p className="text-sm [overflow-wrap:anywhere]">{n.text}</p><p className="mt-1 text-xs text-[var(--muted)]">{n.time}</p></div></div>)}</div></div>}
+            <div className="relative"><button onClick={()=>{setShowNotif(!showNotif); setShowAvatar(false);}} className="relative rounded-full p-2.5 text-white/70 transition hover:bg-white/10 hover:text-white" aria-label="Notifications" aria-expanded={showNotif}><Bell className="h-5 w-5"/>{hydrated&&unread>0 && <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">{unread>99?"99+":unread}</span>}</button>
+              {showNotif && <div className="absolute right-0 top-12 z-50 w-[min(360px,90vw)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl"><div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3"><div><p className="font-black">Notifications</p><p className="text-xs text-[var(--muted)]">{unread} unread</p></div><button onClick={()=>void markAllNotificationsRead()} disabled={unread===0} className="text-xs font-bold text-[#A855F7] disabled:cursor-not-allowed disabled:opacity-40">Mark all read</button></div><div className="max-h-80 overflow-y-auto">{notifications.length===0?<p className="px-4 py-8 text-center text-sm text-[var(--muted)]">You’re all caught up. New notifications will appear here.</p>:notifications.map(n=><Link href={n.href||"/"} key={n.id} onClick={()=>{void markNotificationRead(n.id);setShowNotif(false);}} className="flex gap-3 px-4 py-3 hover:bg-[var(--surface2)]"><span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.is_read?"bg-transparent":"bg-[var(--primary)]"}`}/><div className="min-w-0"><p className="text-sm font-semibold [overflow-wrap:anywhere]">{n.title}</p>{n.body&&<p className="mt-0.5 text-sm text-[var(--muted)] [overflow-wrap:anywhere]">{n.body}</p>}<p className="mt-1 text-xs text-[var(--muted)]">{new Date(n.created_at).toLocaleString()}</p></div></Link>)}</div></div>}
             </div>
             <button onClick={()=>setShowUpload(true)} className="netflix-gradient hidden items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-bold text-white sm:flex"><Upload className="h-4 w-4"/> Upload</button>
             <div className="relative"><button onClick={()=>{setShowAvatar(!showAvatar); setShowNotif(false);}} className="relative flex h-9 w-9 items-center justify-center rounded-full border border-violet-300/30 bg-gradient-to-br from-violet-500 to-indigo-700 text-xs font-black text-white shadow-lg shadow-violet-950/30" aria-label="Profile menu">{initials(profile.displayName)}</button>
@@ -1422,12 +1926,12 @@ export default function App(){
       <div className="looma-header-spacer" aria-hidden="true"/>
 
       <div className="mx-auto flex max-w-[1500px] items-start">
-        <aside className={`fixed inset-y-0 left-0 z-40 w-64 max-w-[85vw] border-r border-white/[0.07] bg-gradient-to-b from-[#111018] via-[#0c0b11] to-[#09090D] p-4 shadow-[12px_0_40px_rgba(0,0,0,.18)] transition-transform lg:sticky lg:top-0 lg:z-0 lg:h-[100dvh] lg:translate-x-0 lg:overflow-y-auto ${sidebarOpen?"translate-x-0":"-translate-x-full max-lg:hidden"}`}>
+        <aside className={`fixed inset-y-0 left-0 z-40 w-64 max-w-[85vw] border-r border-violet-300/[0.12] bg-[radial-gradient(ellipse_at_top_left,rgba(124,92,255,.12),transparent_45%),linear-gradient(180deg,#100e19_0%,#0b0a11_55%,#08080d_100%)] p-4 shadow-[16px_0_55px_rgba(0,0,0,.35)] transition-transform duration-300 lg:sticky lg:top-0 lg:z-0 lg:h-[100dvh] lg:translate-x-0 lg:overflow-y-auto ${sidebarOpen?"translate-x-0":"-translate-x-full max-lg:hidden"}`}>
           <div className="flex items-center justify-between lg:hidden"><div><p className="font-black tracking-[0.16em]">LOOMA<span className="text-violet-400">.</span></p><p className="text-[10px] text-white/40">Watch. Create. Discover.</p></div><button onClick={()=>setSidebarOpen(false)} className="rounded-full p-2 text-white/60 transition hover:bg-white/10 hover:text-white"><X/></button></div>
-          <nav aria-label="Your LOOMA library" className="mt-5 space-y-6 lg:mt-1">
+          <nav aria-label="Your LOOMA library" className="mt-7 space-y-7 lg:mt-3">
             {navGroups.map(group=>(
               <div key={group.label}>
-                <div className="mb-2 flex items-center gap-2 px-3">
+                <div className="mb-3 flex items-center gap-2 px-3">
                   <span className="h-px flex-1 bg-white/[0.07]"/>
                   <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-white/40">{group.label}</p>
                   <span className="h-px flex-1 bg-white/[0.07]"/>
@@ -1435,7 +1939,7 @@ export default function App(){
                 <div className="space-y-1">
                   {group.items.map(item=>{
                     const Icon=item.icon;
-                    return <button key={item.k} onClick={()=>{setView(item.k);setSidebarOpen(false);}} className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition duration-200 ${view===item.k?"border-violet-300/15 bg-gradient-to-r from-[#7C5CFF]/90 to-[#8B5CF6]/65 text-white shadow-lg shadow-violet-950/30":"border-transparent text-white/65 hover:border-white/[0.06] hover:bg-white/[0.06] hover:text-white"}`}>
+                    return <button key={item.k} onClick={()=>{setView(item.k);setSidebarOpen(false);}} className={`group relative flex w-full items-center gap-3 overflow-hidden rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition-all duration-200 ${view===item.k?"border-violet-300/20 bg-gradient-to-r from-violet-500/25 via-violet-500/10 to-transparent text-white shadow-[0_5px_22px_rgba(91,55,190,.16)]":"border-transparent text-white/60 hover:border-white/[0.07] hover:bg-white/[0.045] hover:text-white"}`}>
                       <Icon className={`h-[18px] w-[18px] transition ${view===item.k?"text-white":"text-white/45 group-hover:text-violet-300"}`}/>
                       {item.label}
                       {item.k==="subs" && <span className="ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[10px]">{subs.size}</span>}
@@ -1446,8 +1950,8 @@ export default function App(){
               </div>
             ))}
           </nav>
-          <div className="mt-7 rounded-2xl border border-violet-300/10 bg-[linear-gradient(145deg,rgba(124,92,255,.15),rgba(17,17,22,.92)_70%)] p-4"><div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-400/10"><Sparkles className="h-4 w-4 text-violet-300"/></span><p className="text-sm font-bold">Creator Studio</p></div><p className="mt-2 text-xs leading-relaxed text-white/50">Track your videos and audience with account-based analytics.</p><Link href="/studio" className="mt-3 block rounded-xl border border-white/10 py-2.5 text-center text-xs font-bold text-white transition hover:bg-white/5">Open dashboard</Link><button onClick={()=>setShowUpload(true)} className="netflix-gradient mt-2 w-full rounded-xl py-2.5 text-xs font-bold text-white transition hover:brightness-110">Publish a video</button></div>
-          <div className="mt-6 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3"><div className="flex items-center justify-between px-1"><p className="text-[9px] font-bold uppercase tracking-[0.2em] text-white/40">Following</p><span className="text-[10px] text-white/35">{creators.filter(isFollowing).length}</span></div><div className="mt-2 space-y-1">{creators.filter(isFollowing).map(c=><button key={c.creatorId??c.creator} onClick={()=>{setSearch(c.creator); setView("home");setSidebarOpen(false);}} className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-sm text-white/70 transition hover:bg-white/[0.06] hover:text-white"><span className="flex h-7 w-7 items-center justify-center rounded-full border border-violet-300/10 bg-gradient-to-br from-violet-500/25 to-indigo-500/10 text-[10px] font-black text-violet-200">{initials(c.creator)}</span><span className="truncate">{c.creator}</span><span className="ml-auto h-1.5 w-1.5 rounded-full bg-violet-400"/></button>)}{subs.size===0 && <p className="px-2 py-1 text-xs text-white/40">Follow creators to see them here.</p>}</div></div>
+          <div className="mt-8 rounded-2xl border border-violet-300/15 bg-[radial-gradient(ellipse_at_top_left,rgba(139,92,246,.2),transparent_65%),linear-gradient(145deg,rgba(34,26,58,.8),rgba(12,11,18,.96)_75%)] p-4 shadow-[0_8px_30px_rgba(76,29,149,.12)]"><div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-400/10"><Sparkles className="h-4 w-4 text-violet-300"/></span><p className="text-sm font-bold">Creator Studio</p></div><p className="mt-2 text-xs leading-relaxed text-white/50">Track your videos and audience with account-based analytics.</p><Link href="/studio" className="mt-3 block rounded-xl border border-white/10 py-2.5 text-center text-xs font-bold text-white transition hover:bg-white/5">Open dashboard</Link><button onClick={()=>setShowUpload(true)} className="netflix-gradient mt-2 w-full rounded-xl py-2.5 text-xs font-bold text-white transition hover:brightness-110">Publish a video</button></div>
+          <div className="mt-7 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3.5"><div className="flex items-center justify-between px-1"><p className="text-[9px] font-bold uppercase tracking-[0.2em] text-white/40">Following</p><span className="text-[10px] text-white/35">{creators.filter(isFollowing).length}</span></div><div className="mt-2 space-y-1">{creators.filter(isFollowing).map(c=><button key={c.creatorId??c.creator} onClick={()=>{setSearch(c.creator); setView("home");setSidebarOpen(false);}} className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-sm text-white/70 transition hover:bg-white/[0.06] hover:text-white"><span className="flex h-7 w-7 items-center justify-center rounded-full border border-violet-300/10 bg-gradient-to-br from-violet-500/25 to-indigo-500/10 text-[10px] font-black text-violet-200">{initials(c.creator)}</span><span className="truncate">{c.creator}</span><span className="ml-auto h-1.5 w-1.5 rounded-full bg-violet-400"/></button>)}{subs.size===0 && <p className="px-2 py-1 text-xs text-white/40">Follow creators to see them here.</p>}</div></div>
         </aside>
         {sidebarOpen && <button aria-label="Close menu" onClick={()=>setSidebarOpen(false)} className="fixed inset-0 z-30 bg-black/50 lg:hidden"/>}
 
@@ -1455,10 +1959,20 @@ export default function App(){
           {authStatus==="initializing" && <div role="status" className="mb-4 rounded-xl border border-violet-400/30 bg-violet-400/10 px-4 py-3 text-xs leading-relaxed text-violet-100">Restoring your LOOMA sign-in session… Public videos remain available while your account loads.</div>}
           {backendNote && <div className="mb-4 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-xs leading-relaxed">{backendNote}</div>}
 
-          {view==="home" && <>
-            <Hero/>
-            <div className="homepage-feed relative z-10 -mt-2 bg-[#0b0b12]">
-            {search && <><h2 className="mb-3 mt-6 flex items-center gap-2 text-lg font-black"><Compass className="h-5 w-5 text-[#A855F7]"/> Results for “{search}”</h2><Grid list={filtered}/></>}
+          {view==="home" && <div className="homepage-scroll-content">
+            {!search&&<Hero/>}
+            <div className="relative z-10 bg-[#0b0b12]">
+            {search&&<section aria-label={`Search results for ${search}`} className="mt-8 sm:mt-10">
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-violet-300">LOOMA search</p>
+                  <h2 className="mt-1 flex items-center gap-2 text-xl font-black sm:text-2xl"><Compass className="h-5 w-5 shrink-0 text-violet-300"/>Results for “{search}”</h2>
+                  {!isSearchLoading&&!searchError&&<p className="mt-1 text-xs text-white/45">{filtered.length} {filtered.length===1?"video":"videos"}{cat!=="All"?` in ${cat}`:""} found</p>}
+                </div>
+                {isSearchLoading&&<span role="status" className="inline-flex items-center gap-2 rounded-full border border-violet-300/15 bg-violet-300/[0.06] px-3 py-1.5 text-xs text-white/65"><LoaderCircle className="h-4 w-4 animate-spin text-violet-300"/>Searching videos…</span>}
+              </div>
+              {isSearchLoading?<div role="status" className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-5 py-10 text-center text-sm text-white/50">Finding videos for your search…</div>:searchError?<div role="alert" className="rounded-2xl border border-red-300/15 bg-red-300/[0.05] px-5 py-8 text-center"><p className="font-semibold text-red-200">We couldn’t complete that search</p><p className="mt-1 text-sm text-white/55">{searchError}</p><button onClick={()=>{setSearch("");setSearchOpen(true);setSearchFocused(true);}} className="mt-4 rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-white/75 transition hover:bg-white/[0.06]">Try another search</button></div>:filtered.length?<Grid list={filtered}/>:<div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-5 py-10 text-center"><span className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-violet-400/10 text-violet-300"><Search className="h-5 w-5"/></span><p className="mt-4 font-semibold text-white/85">No videos found</p><p className="mt-1 text-sm text-white/50">Try a different title, creator, or topic.</p><button onClick={()=>{setSearch("");setSearchFocused(true);searchInputRef.current?.focus();}} className="mt-4 rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-white/75 transition hover:bg-white/[0.06]">Clear search</button></div>}
+            </section>}
             {!search && cat!=="All" && <><h2 className="mb-3 mt-7 text-xl font-black">{cat} on LOOMA</h2><Grid list={filtered}/></>}
             {!search && <>
               <Row title="Trending on LOOMA" list={top10} numbered icon={<TrendingUp className="h-5 w-5 text-[#A855F7]"/>}/>
@@ -1471,7 +1985,7 @@ export default function App(){
               <section className="mt-8"><div className="mb-3 flex items-center gap-2 px-1"><Zap className="h-5 w-5 text-[#A855F7]"/><h2 className="text-[17px] font-black sm:text-xl">SHORTS — VERTICAL</h2></div><div className="row-scroll no-scrollbar flex gap-3 overflow-x-auto pb-1">{visibleVideos.slice(0,6).map(v=><button key={v.id} onClick={()=>setView("shorts")} className="group relative h-[320px] w-[190px] shrink-0 snap-start overflow-hidden rounded-2xl border border-white/10 text-left" style={videoCoverStyle(v)}><div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent"/><div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100"><span className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-black"><Play className="ml-0.5 h-5 w-5 fill-current"/></span></div><div className="absolute inset-x-3 bottom-3 text-white"><p className="text-[11px] font-bold uppercase tracking-widest text-white/70">{v.category}</p><p className="line2 mt-1 text-sm font-black leading-snug">{v.title}</p><p className="mt-1 text-xs text-white/70">{v.creator}</p></div></button>)}</div></section>
             </>}
             </div>
-          </>}
+          </div>}
 
           {(view==="series" || view==="films") && <>
             <div className="rounded-3xl border border-white/10 bg-[#141417] p-6 sm:p-8" style={{background:`linear-gradient(120deg, rgba(124,92,255,.35), transparent 60%), ${view==="series"?GRADIENTS[1]:GRADIENTS[2]}`}}><p className="text-xs font-black tracking-[0.2em] text-[#C4B5FD]">{view==="series"?"LOOMA SERIES":"LOOMA FILMS"}</p><h1 className="hero-title mt-2 text-[clamp(32px,6vw,58px)] text-white">{view==="series"?"Stories that keep going":"Big nights, big films"}</h1><p className="mt-3 max-w-xl text-sm leading-relaxed text-white/80">{view==="series"?"Series, vlogs and creator journeys to follow episode by episode.":"Feature-length energy — music, tech, gaming and sport, cut for the big screen."}</p></div>
@@ -1483,8 +1997,8 @@ export default function App(){
 
           {view==="watch" && selected && <>
             <button onClick={()=>setView("home")} className="mb-3 flex items-center gap-1 text-sm font-bold text-[var(--muted)]">← Back to browse</button>
-            <div key={selected.id} className="watch-player-sticky overflow-hidden rounded-3xl border border-white/10 bg-black shadow-[0_30px_90px_rgba(0,0,0,.45)]">
-              <div className="relative aspect-video w-full overflow-hidden bg-black" style={videoCoverStyle(selected)}>
+            <div key={selected.id} className="watch-player-sticky overflow-hidden rounded-2xl border border-[#292D42] bg-[#080A12] shadow-[0_28px_90px_rgba(0,0,0,.65)] ring-1 ring-[#7546E8]/10 sm:rounded-3xl">
+              <div className="relative aspect-video w-full overflow-hidden bg-[#080A12] ring-1 ring-inset ring-white/[0.04]" style={videoCoverStyle(selected)}>
                 {selected.playbackId ?
                   <TrackedMuxPlayer key={selected.id} video={selected} sourceShelf={playbackSourceShelf} onViewCount={views=>{
                     setVideos(current=>current.map(video=>video.id===selected.id?{...video,views}:video));
@@ -1510,11 +2024,63 @@ export default function App(){
                   </div>
                 </div>
                 {showPlaylistPicker && <div className="mt-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4"><p className="font-bold">Save to playlist</p><div className="mt-2 flex flex-wrap gap-2">{playlists.map(p=><button key={p.id} onClick={()=>addToPlaylist(p.id)} className="rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-bold">{p.name} {p.ids.includes(selected.id)?"✓":""}</button>)}</div><div className="mt-3 flex gap-2"><input value={newPlaylistName} onChange={e=>setNewPlaylistName(e.target.value)} placeholder="New playlist name" className="min-w-0 flex-1 rounded-full border border-[var(--line)] bg-[var(--bg)] px-4 py-2 text-sm outline-none"/><button onClick={createPlaylist} className="rounded-full bg-[var(--primary)] px-4 py-2 text-sm font-bold text-white">Create</button></div></div>}
-                <div className="mt-4 rounded-2xl bg-[var(--surface)] p-4"><p className="text-sm font-bold">{fmt(selected.views)} views • {selected.category}</p><p className="mt-2 text-sm leading-relaxed text-[var(--muted)] [overflow-wrap:anywhere]">{selected.desc}</p><div className="mt-3 flex gap-2"><button onClick={()=>toggleWatchLater(selected.id)} className="rounded-full bg-[var(--surface2)] px-3 py-1.5 text-xs font-bold">{watchLater.has(selected.id)?"In My List ✓":"Add to My List"}</button><button onClick={()=>{setView("studio");}} className="rounded-full bg-[var(--surface2)] px-3 py-1.5 text-xs font-bold">Creator Studio</button></div></div>
-                <section className="mt-6"><h2 className="font-black">{comments.filter(c=>c.videoId===selected.id).length} Comments</h2><div className="mt-3 flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-black text-white">{initials(profile.displayName)}</div><div className="flex-1"><input value={commentText} onChange={e=>setCommentText(e.target.value)} onKeyDown={e=>{if(e.key==="Enter") addComment();}} placeholder="Add a comment…" className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--primary)]"/><div className="mt-2 flex justify-end gap-2"><button onClick={()=>setCommentText("")} className="rounded-full px-3 py-1.5 text-xs font-bold">Cancel</button><button onClick={addComment} className="flex items-center gap-1 rounded-full bg-[var(--primary)] px-4 py-2 text-xs font-bold text-white"><Send className="h-3.5 w-3.5"/> Comment</button></div></div></div>
-                <div className="mt-4 space-y-4">{comments.filter(c=>c.videoId===selected.id).map(c=><div key={c.id} className="flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface2)] text-xs font-black">{initials(c.author)}</div><div className="min-w-0"><p className="text-sm"><b>{c.author}</b> <span className="text-xs text-[var(--muted)]">{c.time}</span></p><p className="mt-1 text-sm leading-relaxed [overflow-wrap:anywhere]">{c.text}</p><button onClick={()=>toggleCommentLike(c.id)} className="mt-1 flex items-center gap-1 text-xs font-bold text-[var(--muted)]"><Heart className="h-3.5 w-3.5"/> {c.likes}</button></div></div>)}</div></section>
+                <div className="mt-4 rounded-2xl border border-[#292D42] bg-[#111426] p-5 shadow-[0_12px_35px_rgba(0,0,0,0.16)]"><p className="text-sm font-bold text-[#E8EAF3]">{fmt(selected.views)} views • {selected.category}</p><p className="mt-2 text-sm leading-relaxed text-[var(--muted)] [overflow-wrap:anywhere]">{selected.desc}</p><div className="mt-3 flex gap-2"><button onClick={()=>toggleWatchLater(selected.id)} className="rounded-full bg-[var(--surface2)] px-3 py-1.5 text-xs font-bold">{watchLater.has(selected.id)?"In My List ✓":"Add to My List"}</button><button onClick={()=>{setView("studio");}} className="rounded-full bg-[var(--surface2)] px-3 py-1.5 text-xs font-bold">Creator Studio</button></div></div>
+                <section className="mt-7 rounded-2xl border border-[#292D42] bg-[#111426]/60 p-4 sm:p-5">
+                  {(() => {
+                    const videoComments=comments.filter(c=>c.videoId===selectedCommentVideoId);
+                    const topLevelComments=videoComments.filter(c=>!c.parentCommentId);
+                    const repliesFor=(id:string)=>videoComments.filter(c=>c.parentCommentId===id);
+                    return <>
+                      <h2 className="font-black">{videoComments.length} Comments</h2>
+                      <div className="mt-3 flex gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-black text-white">{initials(profile.displayName)}</div>
+                        <div className="min-w-0 flex-1">
+                          {replyingTo && <div className="mb-2 flex items-center justify-between text-xs text-[var(--muted)]">
+                            <span>Replying to <b className="text-[var(--text)]">{replyingTo.author}</b></span>
+                            <button onClick={()=>{setReplyingTo(null);setCommentText("");}} className="font-bold">Cancel reply</button>
+                          </div>}
+                          <input value={commentText} onChange={e=>setCommentText(e.target.value)} onKeyDown={e=>{if(e.key==="Enter") addComment();}} placeholder={replyingTo?`Reply to ${replyingTo.author}…`:"Add a comment…"} className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none focus:border-[var(--primary)]"/>
+                          <div className="mt-2 flex justify-end gap-2">
+                            <button onClick={()=>{setCommentText("");setReplyingTo(null);}} className="rounded-full px-3 py-1.5 text-xs font-bold">Cancel</button>
+                            <button onClick={addComment} className="flex items-center gap-1 rounded-full bg-[var(--primary)] px-4 py-2 text-xs font-bold text-white"><Send className="h-3.5 w-3.5"/> {replyingTo?"Reply":"Comment"}</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-4 space-y-5">
+                        {topLevelComments.map(c=>{
+                          const replies=repliesFor(c.id);
+                          const expanded=expandedReplies.has(c.id);
+                          return <div key={c.id}>
+                            <div className="flex gap-3">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface2)] text-xs font-black">{initials(c.author)}</div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm"><b>{c.author}</b> <span className="text-xs text-[var(--muted)]">{c.time}</span></p>
+                                <p className="mt-1 text-sm leading-relaxed [overflow-wrap:anywhere]">{c.text}</p>
+                                <div className="mt-2 flex flex-wrap items-center gap-4">
+                                  <button onClick={()=>toggleCommentLike(c.id)} className="flex items-center gap-1 text-xs font-bold text-[var(--muted)]"><Heart className="h-3.5 w-3.5"/> {c.likes}</button>
+                                  <button onClick={()=>{setReplyingTo(c);setCommentText("");}} className="text-xs font-bold text-[var(--muted)] hover:text-[var(--primary)]">Reply</button>
+                                  {replies.length>0 && <button onClick={()=>setExpandedReplies(current=>{const next=new Set(current);if(next.has(c.id))next.delete(c.id);else next.add(c.id);return next;})} className="text-xs font-bold text-[var(--primary)]">{expanded?"Hide replies":`View ${replies.length} ${replies.length===1?"reply":"replies"}`}</button>}
+                                </div>
+                              </div>
+                            </div>
+                            {expanded && replies.length>0 && <div className="ml-10 mt-3 space-y-3 border-l-2 border-[var(--line)] pl-4">
+                              {replies.map(reply=><div key={reply.id} className="flex gap-3">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface2)] text-[11px] font-black">{initials(reply.author)}</div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-sm"><b>{reply.author}</b> <span className="text-xs text-[var(--muted)]">{reply.time}</span></p>
+                                  <p className="mt-1 text-sm leading-relaxed [overflow-wrap:anywhere]">{reply.text}</p>
+                                  <button onClick={()=>toggleCommentLike(reply.id)} className="mt-2 flex items-center gap-1 text-xs font-bold text-[var(--muted)]"><Heart className="h-3.5 w-3.5"/> {reply.likes}</button>
+                                </div>
+                              </div>)}
+                            </div>}
+                          </div>;
+                        })}
+                      </div>
+                    </>;
+                  })()}
+                </section>
               </div>
-              <aside><h3 className="mb-3 font-black">Up Next</h3>{upNext.length ? <div className="space-y-3">{upNext.map(v=><button key={v.id} onClick={()=>openVideo(v,"up_next")} className="flex w-full gap-3 rounded-xl p-1 text-left hover:bg-[var(--surface)]"><span className="relative flex aspect-video w-36 shrink-0 items-center justify-center overflow-hidden rounded-lg" style={videoCoverStyle(v)}><Play className="h-5 w-5 fill-white text-white"/><span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] text-white">{v.duration}</span></span><span className="min-w-0"><span className="line2 block text-sm font-bold leading-snug [overflow-wrap:anywhere]">{v.title}</span><span className="mt-1 block text-xs text-[var(--muted)]">{v.creator}</span><span className="text-xs text-[var(--muted)]">{fmt(v.views)} views</span></span></button>)}</div> : <p className="rounded-xl bg-[var(--surface)] p-3 text-sm text-[var(--muted)]">No other published videos yet. Check back soon.</p>}<h3 className="mb-3 mt-6 font-black">More like this</h3><div className="row-scroll no-scrollbar flex gap-3 overflow-x-auto pb-1">{publishedVideos.filter(v=>v.id!==selected.id).slice(0,6).map(v=><NetflixCard key={v.id} v={v} widthClass="w-[200px]" sourceShelf="more_like_this"/>)}</div></aside>
+              <aside className="space-y-1"><h3 className="mb-4 flex items-center gap-2 text-base font-extrabold tracking-tight text-[#E8EAF3]"><span className="h-5 w-1 rounded-full bg-[#7546E8]"/> Up Next</h3>{upNext.length ? <div className="space-y-3">{upNext.map(v=><button key={v.id} onClick={()=>openVideo(v,"up_next")} className="group flex w-full gap-3 rounded-xl border border-transparent p-2 text-left transition duration-200 hover:border-[#7546E8]/25 hover:bg-[#191D32]"><span className="relative flex aspect-video w-36 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/10 transition duration-300 group-hover:border-[#A78BFA]/50" style={videoCoverStyle(v)}><Play className="h-5 w-5 fill-white text-white"/><span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] text-white">{v.duration}</span></span><span className="min-w-0"><span className="line2 block text-sm font-bold leading-snug [overflow-wrap:anywhere]">{v.title}</span><span className="mt-1 block text-xs text-[var(--muted)]">{v.creator}</span><span className="text-xs text-[var(--muted)]">{fmt(v.views)} views</span></span></button>)}</div> : <p className="rounded-xl bg-[var(--surface)] p-3 text-sm text-[var(--muted)]">No other published videos yet. Check back soon.</p>}<h3 className="mb-3 mt-7 flex items-center gap-2 text-base font-extrabold tracking-tight text-[#E8EAF3]"><span className="h-5 w-1 rounded-full bg-[#7546E8]"/> More like this</h3><div className="row-scroll no-scrollbar flex gap-3 overflow-x-auto pb-1">{publishedVideos.filter(v=>v.id!==selected.id).slice(0,6).map(v=><NetflixCard key={v.id} v={v} widthClass="w-[200px]" sourceShelf="more_like_this"/>)}</div></aside>
             </div>
           </>}
 

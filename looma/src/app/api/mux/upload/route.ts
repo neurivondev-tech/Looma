@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import Mux from "@mux/mux-node";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createLoomaNotification } from "@/lib/notifications";
 
 type VideoValue = Record<string, unknown> & {
   id: string;
@@ -89,6 +90,16 @@ export async function POST(request: NextRequest) {
         playback_policies: ["public"],
         video_quality: videoQuality,
         normalize_audio: normalizeAudio,
+        inputs: [
+          {
+            generated_subtitles: [
+              {
+                language_code: "auto",
+                name: "LOOMA Captions",
+              },
+            ],
+          },
+        ],
       },
       timeout: 3600,
     });
@@ -104,6 +115,20 @@ export async function POST(request: NextRequest) {
     if (saveUploadError || !savedUpload) {
       console.error("Could not save Mux upload ID", saveUploadError);
       return NextResponse.json({ error: "Could not save the Mux upload record" }, { status: 503 });
+    }
+
+    const { error: ledgerError } = await admin
+      .from("looma_mux_uploads")
+      .upsert({
+        video_id: videoId,
+        uploader_id: user.id,
+        mux_upload_id: upload.id,
+        status: "uploading",
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "mux_upload_id" });
+
+    if (ledgerError) {
+      console.error("Could not save permanent Mux upload history", ledgerError);
     }
 
     return NextResponse.json({
@@ -243,6 +268,29 @@ export async function GET(request: NextRequest) {
     }
 
     const publishedAt = new Date().toISOString();
+    const admin = createAdminClient();
+
+    const { error: ledgerUpdateError } = await admin
+      .from("looma_mux_uploads")
+      .upsert({
+        video_id: videoId,
+        uploader_id: user.id,
+        mux_upload_id: currentValue.muxUploadId,
+        mux_asset_id: finalizedAsset.id,
+        playback_id: playbackId,
+        status: "ready",
+        updated_at: publishedAt,
+        last_event_at: publishedAt,
+        last_error: null,
+      }, { onConflict: "mux_upload_id" });
+
+    if (ledgerUpdateError) {
+      console.error("Could not finalize permanent Mux upload history", ledgerUpdateError);
+      return NextResponse.json({
+        error: "Mux is ready, but LOOMA could not save its permanent upload history. Retry the status check.",
+      }, { status: 503 });
+    }
+
     const videoValue: VideoValue = {
       ...currentValue,
       playbackId,
@@ -251,7 +299,6 @@ export async function GET(request: NextRequest) {
     };
     delete videoValue.muxUploadId;
     delete videoValue.failureReason;
-    const admin = createAdminClient();
     const { data: publishedRecord, error: publishError } = await admin
       .from("looma_videos")
       .update({
@@ -267,6 +314,38 @@ export async function GET(request: NextRequest) {
     if (publishError || !publishedRecord) {
       console.error("Could not publish LOOMA video metadata", publishError);
       return NextResponse.json({ error: "Mux is ready, but LOOMA could not publish the video metadata" }, { status: 503 });
+    }
+
+    try {
+      const { data: followers, error: followersError } = await admin
+        .from("looma_creator_follows")
+        .select("user_id")
+        .eq("creator_user_id", user.id);
+
+      if (followersError) {
+        console.error("Could not load LOOMA video followers for notifications", followersError);
+      } else {
+        const videoTitle = typeof videoValue.title === "string"
+          ? videoValue.title
+          : "a new video";
+        const creatorName = typeof videoValue.creator === "string"
+          ? videoValue.creator
+          : "A LOOMA creator";
+
+        await Promise.all((followers ?? []).map((follower) =>
+          createLoomaNotification({
+            userId: follower.user_id,
+            actorId: user.id,
+            type: "new_video",
+            title: "New video from a creator you follow",
+            body: `${creatorName} published “${videoTitle}”.`,
+            href: `/?v=${encodeURIComponent(videoId)}`,
+            eventKey: `video:${videoId}:published`,
+          })
+        ));
+      }
+    } catch (notificationError) {
+      console.error("Could not send LOOMA new-video notifications", notificationError);
     }
 
     return NextResponse.json({

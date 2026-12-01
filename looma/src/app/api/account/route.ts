@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { createLoomaNotification } from "@/lib/notifications";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -140,9 +141,40 @@ export async function POST(request: NextRequest) {
     case "save":
     case "unsave":
       return insertOrDelete("looma_saved_videos", "video_id", body.videoId, body.action === "save");
-    case "follow":
+    case "follow": {
+      if (!isText(body.creatorId, 512)) {
+        return NextResponse.json({ error: "Invalid account item" }, { status: 400 });
+      }
+
+      const creatorId = body.creatorId.trim();
+      const { error } = await supabase
+        .from("looma_creator_follows")
+        .insert({ user_id: user.id, creator_user_id: creatorId });
+
+      if (error) {
+        console.error("Could not update looma_creator_follows", error);
+        return NextResponse.json({ error: "Could not save account changes" }, { status: 503 });
+      }
+
+      const { data: actorProfile } = await supabase
+        .from("looma_profiles")
+        .select("display_name")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      await createLoomaNotification({
+        userId: creatorId,
+        actorId: user.id,
+        type: "new_follower",
+        title: "New follower",
+        body: `${actorProfile?.display_name || "A LOOMA creator"} followed you.`,
+        href: "/studio",
+      });
+
+      return NextResponse.json({ success: true });
+    }
     case "unfollow":
-      return insertOrDelete("looma_creator_follows", "creator_user_id", body.creatorId, body.action === "follow");
+      return insertOrDelete("looma_creator_follows", "creator_user_id", body.creatorId, false);
     case "profile": {
       if (
         !isText(body.username, 80) ||
