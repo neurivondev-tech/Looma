@@ -249,10 +249,85 @@ body:has(.featured-preview-sticky) input:focus-visible {
   background: #080a12;
 }
 
+body:has(.featured-preview-sticky) {
+  --bg: #141516;
+  --surface: #202224;
+  --surface2: #2a2c2e;
+  --line: #3b3d3f;
+  --text: #ededed;
+  --muted: #a5a7a9;
+  --primary: #777a7c;
+  --primary2: #999c9e;
+  --accent: #c5c7c8;
+  background: #141516 !important;
+  color: #ededed;
+}
+
+body:has(.featured-preview-sticky) .looma-cinematic-glow {
+  background: linear-gradient(180deg, #1b1d1f, #111213 70%) !important;
+}
+
+body:has(.featured-preview-sticky) .looma-header-fixed {
+  background: #171819 !important;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+body:has(.featured-preview-sticky) aside {
+  background: linear-gradient(180deg, #1a1c1e, #131415) !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+}
+
+body:has(.featured-preview-sticky) .homepage-scroll-content > .relative.z-10 {
+  background: #141516 !important;
+}
+
 body:has(.featured-preview-sticky) .featured-preview-sticky {
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  background-color: #202224 !important;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
+}
+
+body:has(.featured-preview-sticky) .netflix-gradient {
+  background: linear-gradient(135deg, #777a7c, #4d5052) !important;
+}
+
+body:has(.featured-preview-sticky) [class*="text-violet-"],
+body:has(.featured-preview-sticky) .text-\[\#A855F7\] {
+  color: #c7c9ca !important;
+}
+
+body:has(.featured-preview-sticky) [class*="bg-violet-"] {
+  background-color: #747779 !important;
+}
+
+body:has(.featured-preview-sticky) [class*="border-violet-"] {
+  border-color: #777a7c !important;
+}
+
+body:has(.featured-preview-sticky) [class*="from-violet-"] {
+  --tw-gradient-from: rgba(190, 193, 195, 0.2) var(--tw-gradient-from-position) !important;
+}
+
+body:has(.featured-preview-sticky) [class*="via-violet-"] {
+  --tw-gradient-via: rgba(190, 193, 195, 0.08) var(--tw-gradient-via-position) !important;
+}
+
+body:has(.featured-preview-sticky) [class*="to-violet-"] {
+  --tw-gradient-to: transparent var(--tw-gradient-to-position) !important;
+}
+
+body:has(.featured-preview-sticky) {
+  scrollbar-color: #85888a transparent;
+}
+
+body:has(.featured-preview-sticky) ::-webkit-scrollbar-thumb {
+  background: #85888a !important;
+}
+
+body:has(.featured-preview-sticky) button:focus-visible,
+body:has(.featured-preview-sticky) a:focus-visible,
+body:has(.featured-preview-sticky) input:focus-visible {
+  outline-color: #c7c9ca !important;
 }
 
 .featured-banner {
