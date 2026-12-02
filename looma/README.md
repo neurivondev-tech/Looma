@@ -24,6 +24,12 @@ MUX_TOKEN_SECRET=
 
 `SUPABASE_SERVICE_ROLE_KEY` is required by server-side video management and publishing routes. Keep it server-only: never prefix it with `NEXT_PUBLIC_`, expose it to client components, or commit its value. The Supabase URL and publishable key are used by browser-safe clients; the Mux credentials are used by server routes.
 
+### Preview deployments and video visibility
+
+Preview deployments do not automatically share environment variables or data with production. To see the same uploaded videos in a preview, configure its Preview environment with the same Supabase project URL and keys, and the same Mux account credentials used by the deployment where the videos were uploaded. Redeploy after changing environment variables. If a preview points to a different Supabase project, its video catalogue is separate; moving the app server alone does not move the database records or Mux assets. Apply the reviewed migrations to any new Supabase project before using it.
+
+“Local metadata preview” entries are browser-local and do not contain a video file, so they cannot be transferred by changing server configuration. Use “Mux direct upload” for videos that need to be available across devices and deployments connected to the same services.
+
 ## Getting Started
 
 First, run the development server:

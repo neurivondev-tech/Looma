@@ -45,212 +45,205 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 @media (min-width:1024px){.watch-player-sticky{top:calc(var(--safe-area-inset-top) + 76px)}}
 .looma-header-fixed{position:fixed;top:var(--safe-area-inset-top);left:0;right:0}
 .looma-header-spacer{height:var(--looma-header-height,105px)}
-.featured-preview-sticky{position:sticky;top:calc(var(--safe-area-inset-top) + var(--looma-header-height,105px));z-index:30;background:#0b0b12;animation:fadeUp .45s cubic-bezier(.2,.8,.2,1) both}
 .line2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .hero-title{font-style:italic;font-weight:900;letter-spacing:-0.04em;line-height:.92;text-transform:uppercase}
 .netflix-gradient{background:linear-gradient(135deg,#8B5CF6,#6D3FE0)}
 .row-scroll{scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
 .row-scroll > *{scroll-snap-align:start}
 .row-scroll article{transform-origin:center left}
-.looma-cinematic-glow{background:radial-gradient(ellipse at 75% 15%,rgba(124,92,255,.14),transparent 38%),var(--bg)}
 ::selection{background:rgba(124,92,255,.35)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
 
-/* LOOMA MIDNIGHT AURORA — DESIGN PASS 1 */
-
-body:has(.featured-preview-sticky) {
+/* LOOMA — MIDNIGHT CINEMA */
+.looma-cinematic-glow {
   background:
-    radial-gradient(ellipse at 75% 0%, rgba(91, 35, 190, 0.16), transparent 42%),
-    radial-gradient(ellipse at 5% 45%, rgba(35, 55, 130, 0.10), transparent 38%),
-    #050611;
-  color: #f5f3ff;
+    radial-gradient(ellipse at 76% 4%, rgba(107, 57, 210, 0.14), transparent 34rem),
+    radial-gradient(ellipse at 12% 38%, rgba(62, 45, 122, 0.08), transparent 30rem),
+    var(--bg);
 }
 
-body:has(.featured-preview-sticky) aside {
-  background: linear-gradient(
-    180deg,
-    rgba(13, 12, 31, 0.98),
-    rgba(7, 8, 20, 0.98)
-  );
-  border-right: 1px solid rgba(151, 91, 255, 0.20);
-  backdrop-filter: blur(20px);
+.looma-site-header {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(8, 8, 14, 0.88);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(22px);
 }
 
-body:has(.featured-preview-sticky) .featured-preview-sticky {
-  border: 1px solid rgba(177, 117, 255, 0.32);
-  border-radius: 22px;
-  overflow: hidden;
-  box-shadow:
-    0 0 35px rgba(115, 46, 255, 0.13),
-    0 22px 65px rgba(0, 0, 0, 0.38);
+.looma-cinematic-glow aside {
+  border-color: rgba(160, 125, 232, 0.12);
+  backdrop-filter: blur(18px);
 }
 
-body:has(.featured-preview-sticky) button,
-body:has(.featured-preview-sticky) a {
-  transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    box-shadow 180ms ease,
-    transform 180ms ease,
-    color 180ms ease;
+.homepage-main {
+  min-width: 0;
+  max-width: 100%;
 }
 
-body:has(.featured-preview-sticky) button:hover {
-  filter: brightness(1.12);
-}
-
-body:has(.featured-preview-sticky) ::selection {
-  background: rgba(133, 65, 255, 0.55);
-  color: white;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  body:has(.featured-preview-sticky) *,
-  body:has(.featured-preview-sticky) *::before,
-  body:has(.featured-preview-sticky) *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
-}
-
-
-/* LOOMA MIDNIGHT AURORA — DESIGN PASS 2 */
-
-/* Cinematic featured banner */
-body:has(.featured-preview-sticky) .featured-preview-sticky {
+.homepage-hero {
   position: sticky;
   top: calc(var(--safe-area-inset-top) + var(--looma-header-height, 105px));
   z-index: 30;
   isolation: isolate;
-  border-radius: 22px;
-  background: #100c25;
+  border-color: rgba(191, 157, 255, 0.2);
+  background: #0a0911;
   box-shadow:
-    0 0 0 1px rgba(175, 120, 255, 0.16),
-    0 15px 55px rgba(94, 35, 190, 0.18),
-    0 30px 70px rgba(0, 0, 0, 0.35);
+    0 0 0 1px rgba(155, 112, 255, 0.06),
+    0 26px 75px rgba(0, 0, 0, 0.46),
+    0 18px 60px rgba(91, 38, 182, 0.12);
 }
 
-body:has(.featured-preview-sticky) .featured-preview-sticky img {
-  transition: transform 650ms cubic-bezier(.2,.7,.2,1);
+.homepage-hero-art {
+  min-height: clamp(320px, 44vh, 500px);
+  background-position: center 38%;
+  background-size: cover;
 }
 
-body:has(.featured-preview-sticky) .featured-preview-sticky:hover img {
-  transform: scale(1.025);
+.homepage-hero-shade {
+  background: linear-gradient(90deg, rgba(5, 4, 10, 0.94) 0%, rgba(8, 7, 14, 0.74) 42%, rgba(8, 7, 14, 0.08) 100%);
 }
 
-/* Premium thumbnail treatment */
-body:has(.featured-preview-sticky) main img {
-  border-radius: 12px;
-  transition:
-    transform 300ms ease,
-    filter 300ms ease;
+.homepage-hero-copy {
+  padding-top: clamp(2.5rem, 8vh, 5rem);
+  padding-bottom: clamp(2rem, 6vh, 3.5rem);
 }
 
-body:has(.featured-preview-sticky) main a:has(img),
-body:has(.featured-preview-sticky) main button:has(img),
-body:has(.featured-preview-sticky) main article:has(img) {
-  border-radius: 15px;
-  transition:
-    transform 220ms ease,
-    box-shadow 220ms ease,
-    border-color 220ms ease;
+.homepage-hero-copy h1 {
+  max-width: 15ch;
+  text-wrap: balance;
+  text-shadow: 0 3px 28px rgba(0, 0, 0, 0.42);
 }
 
-body:has(.featured-preview-sticky) main a:has(img):hover,
-body:has(.featured-preview-sticky) main button:has(img):hover,
-body:has(.featured-preview-sticky) main article:has(img):hover {
-  transform: translateY(-3px);
-  box-shadow: 0 9px 28px rgba(112, 51, 230, 0.19);
-}
-
-body:has(.featured-preview-sticky) main a:has(img):hover img,
-body:has(.featured-preview-sticky) main button:has(img):hover img {
-  filter: brightness(1.12) saturate(1.12);
-}
-
-@media (max-width: 768px) {
-  body:has(.featured-preview-sticky) .featured-preview-sticky {
-    border-radius: 15px;
-  }
-}
-
-
-/* LOOMA MIDNIGHT AURORA — DESIGN PASS 3 */
-
-/* Homepage content rhythm */
-body:has(.featured-preview-sticky) main {
+.homepage-content {
   min-width: 0;
+  background: linear-gradient(180deg, rgba(8, 8, 14, 0.5), rgba(8, 8, 14, 0.96) 170px);
 }
 
-body:has(.featured-preview-sticky) main > section {
-  margin-bottom: 34px;
+.homepage-categories {
+  padding: 0.3rem 0.1rem 0.2rem;
+  scroll-margin-top: 6rem;
 }
 
-body:has(.featured-preview-sticky) main h2 {
-  color: #f4efff;
+.homepage-categories > div > button,
+.homepage-category-shelf button {
+  border-color: rgba(255, 255, 255, 0.1);
+  transition:
+    color 180ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.homepage-categories > div > button:hover,
+.homepage-category-shelf button:hover {
+  border-color: rgba(178, 139, 255, 0.44);
+  box-shadow: 0 5px 20px rgba(102, 54, 194, 0.16);
+  transform: translateY(-1px);
+}
+
+.homepage-shelf {
+  min-width: 0;
+  scroll-margin-top: 6rem;
+  border-color: rgba(255, 255, 255, 0.075);
+}
+
+.homepage-shelf-heading h2 {
+  color: #f4f0ff;
+  font-size: clamp(1.08rem, 1.4vw, 1.3rem);
+  font-weight: 760;
   letter-spacing: -0.035em;
-  font-weight: 750;
 }
 
-body:has(.featured-preview-sticky) main h3 {
-  color: #eee8ff;
-  letter-spacing: -0.02em;
-}
-
-/* Refined content surfaces */
-body:has(.featured-preview-sticky) main section {
-  scroll-margin-top: 100px;
-}
-
-body:has(.featured-preview-sticky) main [class*="overflow-x-auto"] {
+.homepage-shelf-track {
+  overscroll-behavior-inline: contain;
+  scrollbar-color: rgba(154, 111, 240, 0.38) transparent;
   scrollbar-width: thin;
-  scrollbar-color: rgba(145, 87, 255, 0.45) transparent;
-  padding-bottom: 8px;
+  -webkit-overflow-scrolling: touch;
 }
 
-body:has(.featured-preview-sticky) main [class*="overflow-x-auto"]::-webkit-scrollbar {
+.homepage-shelf-track::-webkit-scrollbar {
   height: 5px;
 }
 
-body:has(.featured-preview-sticky) main [class*="overflow-x-auto"]::-webkit-scrollbar-thumb {
-  background: rgba(145, 87, 255, 0.45);
-  border-radius: 20px;
+.homepage-shelf-track::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(154, 111, 240, 0.38);
 }
 
-/* Subtle premium borders */
-body:has(.featured-preview-sticky) main [class*="rounded"] {
-  border-color: rgba(155, 119, 220, 0.12);
+.homepage-card {
+  transform-origin: center left;
 }
 
-/* Better focus visibility */
-body:has(.featured-preview-sticky) button:focus-visible,
-body:has(.featured-preview-sticky) a:focus-visible,
-body:has(.featured-preview-sticky) input:focus-visible {
-  outline: 2px solid #a879ff;
-  outline-offset: 3px;
+.homepage-card-art {
+  border-color: rgba(255, 255, 255, 0.12);
+  background-position: center;
+  background-size: cover;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
 }
 
-@media (max-width: 768px) {
-  body:has(.featured-preview-sticky) main > section {
-    margin-bottom: 24px;
+.homepage-card:hover .homepage-card-art,
+.homepage-card:focus-within .homepage-card-art {
+  border-color: rgba(192, 162, 255, 0.42);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.4), 0 0 24px rgba(112, 56, 220, 0.16);
+}
+
+.homepage-card-actions,
+.homepage-card-actions button {
+  pointer-events: none;
+}
+
+.homepage-card:hover .homepage-card-actions,
+.homepage-card:focus-within .homepage-card-actions {
+  pointer-events: auto;
+  max-height: 3.5rem;
+  margin-top: 0.75rem;
+  opacity: 1;
+}
+
+.homepage-card:hover .homepage-card-actions button,
+.homepage-card:focus-within .homepage-card-actions button {
+  pointer-events: auto;
+}
+
+.homepage-spotlight {
+  border-color: rgba(179, 144, 255, 0.16);
+  background:
+    radial-gradient(ellipse at 4% 0%, rgba(124, 92, 255, 0.2), transparent 52%),
+    linear-gradient(120deg, rgba(17, 15, 29, 0.97), rgba(11, 11, 17, 0.98));
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.035);
+}
+
+@media (max-width: 640px) {
+  .homepage-hero {
+    border-radius: 1.15rem;
+  }
+
+  .homepage-hero-art {
+    min-height: 360px;
+    background-position: 58% center;
+  }
+
+  .homepage-hero-shade {
+    background: linear-gradient(90deg, rgba(5, 4, 10, 0.84), rgba(8, 7, 14, 0.34)), linear-gradient(0deg, rgba(5, 4, 10, 0.55), transparent 65%);
+  }
+
+  .homepage-hero-copy {
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
   }
 }
 
-/* LOOMA MIDNIGHT AURORA — CINEMATIC PAGE DEPTH */
-.looma-cinematic-glow {
-  background:
-    radial-gradient(ellipse at 78% 8%, rgba(117, 70, 232, 0.12), transparent 38%),
-    radial-gradient(ellipse at 8% 42%, rgba(139, 92, 246, 0.055), transparent 34%),
-    var(--bg);
-}
-
-.homepage-scroll-content > .relative.z-10 {
-  background: linear-gradient(
-    180deg,
-    rgba(8, 10, 18, 0.94),
-    #080A12 180px
-  );
+@media (hover: none) {
+  .homepage-card-actions {
+    max-height: 2.5rem;
+    margin-top: 0.5rem;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .homepage-card-actions button {
+    pointer-events: auto;
+  }
 }
 
 /* LOOMA — Netflix-style in-player captions */
