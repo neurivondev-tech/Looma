@@ -246,11 +246,27 @@ body:has(.featured-preview-sticky) input:focus-visible {
 }
 
 .homepage-scroll-content > .relative.z-10 {
-  background: linear-gradient(
-    180deg,
-    rgba(8, 10, 18, 0.94),
-    #080A12 180px
-  );
+  background: #080a12;
+}
+
+body:has(.featured-preview-sticky) .featured-preview-sticky {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
+}
+
+.featured-banner {
+  min-height: min(48vh, 440px);
+}
+
+@media (max-width: 767px) {
+  body:has(.featured-preview-sticky) .featured-preview-sticky {
+    position: relative;
+    top: auto;
+  }
+  .featured-banner {
+    min-height: 400px;
+  }
 }
 
 /* LOOMA — Netflix-style in-player captions */

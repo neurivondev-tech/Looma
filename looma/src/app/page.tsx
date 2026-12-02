@@ -179,13 +179,20 @@ function uploadToMux(
   });
 }
 
+const SAMPLE_POSTERS: Record<string, string> = {
+  v1: "https://images.pexels.com/photos/29736780/pexels-photo-29736780.jpeg?auto=compress&cs=tinysrgb&w=1600",
+  v2: "https://images.pexels.com/photos/34804001/pexels-photo-34804001.jpeg?auto=compress&cs=tinysrgb&w=1600",
+  v3: "https://images.pexels.com/photos/7086732/pexels-photo-7086732.jpeg?auto=compress&cs=tinysrgb&w=1600",
+  v5: "https://images.pexels.com/photos/26694125/pexels-photo-26694125.jpeg?auto=compress&cs=tinysrgb&w=1600",
+};
+
 function videoPosterUrl(video: Video): string | undefined {
   if (/^data:image\/(?:jpeg|png|webp);base64,/.test(video.thumbnailUrl ?? "")) {
     return video.thumbnailUrl ?? undefined;
   }
   return video.playbackId ?
     `https://image.mux.com/${encodeURIComponent(video.playbackId)}/thumbnail.jpg?time=${video.thumbnailTime ?? 1}` :
-    undefined;
+    SAMPLE_POSTERS[video.id];
 }
 
 function videoCoverStyle(video: Video): React.CSSProperties {
@@ -1728,7 +1735,7 @@ function RecommendationImpression({video}: {video: Video}) {
           <span className="block line2 text-sm font-black leading-snug sm:text-base">{v.title}</span>
           <span className="mt-1 block text-xs text-white/70">{v.creator}{v.verified?" · Verified":""}</span>
           <span className="mt-2 block max-h-0 overflow-hidden text-xs leading-relaxed text-white/75 opacity-0 transition-all duration-300 group-hover:max-h-14 group-hover:opacity-100">{v.desc}</span>
-          <span className="mt-0 flex items-center gap-2 overflow-hidden opacity-0 transition-all duration-300 group-hover:mt-3 group-hover:opacity-100">
+          <span className="mt-0 flex max-h-0 items-center gap-2 overflow-hidden opacity-0 transition-all duration-300 group-hover:mt-3 group-hover:max-h-10 group-hover:opacity-100">
             <button type="button" onClick={()=>openVideo(v,sourceShelf)} className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-black text-black"><Play className="h-3.5 w-3.5 fill-current"/> Watch</button>
             <button type="button" onClick={()=>setDetail(v)} aria-label={`More info about ${v.title}`} className="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/40 bg-black/40"><Info className="h-4 w-4"/></button>
             <button type="button" onClick={()=>toggleWatchLater(v.id)} className="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/40 bg-black/40" aria-label={watchLater.has(v.id)?"Remove from My List":"Add to My List"}>{watchLater.has(v.id)?<Check className="h-4 w-4"/>:<Plus className="h-4 w-4"/>}</button>
@@ -1788,31 +1795,31 @@ function RecommendationImpression({video}: {video: Video}) {
   function GenreChips(){ return <div id="homepage-categories" className="mt-5 flex min-w-0 scroll-mt-24 items-center gap-2"><Filter className="h-4 w-4 shrink-0 text-[var(--muted)]"/><div className="no-scrollbar flex min-w-0 flex-1 gap-2 overflow-x-auto py-1">{CATS.map(c=><button key={c} onClick={()=>setCat(c)} className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium transition ${cat===c?"bg-white text-black":"border border-white/10 bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--surface2)] hover:text-white"}`}>{c}</button>)}</div><span className="hidden shrink-0 text-xs text-[var(--muted)] sm:inline">{filtered.length} videos</span></div>; }
   function Hero(){
     if(!heroVideo) return null;
-    return <>
-    <section key={heroVideo.id} id="homepage-featured" className="featured-preview-sticky -mx-1 overflow-clip rounded-[1.5rem] border border-violet-400/25 bg-[#080611] shadow-[0_20px_70px_rgba(91,33,182,0.22)] sm:-mx-2 lg:-mx-4"
-      style={{ position: "sticky", top: "calc(var(--safe-area-inset-top) + var(--looma-header-height, 105px))" }}>
-      <div className="relative flex min-h-[390px] w-full flex-col sm:min-h-[460px] lg:min-h-[min(58vh,560px)]" style={videoCoverStyle(heroVideo)}>
-        <div className="absolute inset-0 bg-gradient-to-r from-[#05030d] via-[#08070C]/75 to-transparent"/>
-        <div className="absolute inset-0 bg-gradient-to-t from-[#07040f]/95 via-[#09090D]/15 to-black/20"/>
-        <button aria-label="Previous featured video" onClick={()=>{setHeroPreviewId(null);setHeroIdx((heroIdx-1+visibleVideos.length)%visibleVideos.length);}} className="absolute left-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/35 text-white backdrop-blur transition hover:bg-[var(--primary)] sm:left-5 sm:h-12 sm:w-12"><ChevronLeft className="h-6 w-6"/></button>
-        <button aria-label="Next featured video" onClick={()=>{setHeroPreviewId(null);setHeroIdx((heroIdx+1)%visibleVideos.length);}} className="absolute right-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/35 text-white backdrop-blur transition hover:bg-[var(--primary)] sm:right-5 sm:h-12 sm:w-12"><ChevronRight className="h-6 w-6"/></button>
-        <div className="relative z-[5] mt-auto max-w-4xl px-6 py-7 sm:px-10 sm:py-9 lg:px-14 lg:py-11">
-          <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.25em] text-violet-200"><span className="h-5 w-1 rounded-full bg-[var(--primary)]"/> LOOMA ORIGINAL · FEATURED</span>
-          <h1 className="mt-3 max-w-3xl text-[clamp(32px,5vw,66px)] font-black leading-[0.98] tracking-[-0.045em] text-white [overflow-wrap:anywhere]">{heroVideo.title}</h1>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/75 sm:text-base [overflow-wrap:anywhere]">{heroVideo.desc}</p>
-          <p className="mt-2 text-xs font-bold uppercase tracking-widest text-white/55">{heroVideo.creator} <span className="px-1 text-violet-300">•</span> {heroVideo.category} <span className="px-1 text-violet-300">•</span> {heroVideo.duration}</p>
-          <div className="mt-2"><PublishedTime video={heroVideo}/></div>
-          <div className="mt-5 flex flex-wrap gap-3">
-            <button onClick={()=>openVideo(heroVideo,"featured_hero")} className="netflix-gradient flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-black text-white shadow-[0_12px_30px_rgba(168,85,247,.3)] transition hover:brightness-110"><Play className="h-4 w-4 fill-current"/> Watch Now</button>
-            <button onClick={()=>setDetail(heroVideo)} className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-bold text-white backdrop-blur transition hover:bg-white/20"><Info className="h-4 w-4"/> More Info</button>
-            <button onClick={()=>toggleWatchLater(heroVideo.id)} className="flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-5 py-3 text-sm font-bold text-white backdrop-blur transition hover:bg-white/10">{watchLater.has(heroVideo.id)?<Check className="h-4 w-4"/>:<Plus className="h-4 w-4"/>} My List</button>
+    return <section id="homepage-featured" className="featured-preview-sticky -mx-1 overflow-hidden bg-[#080611] sm:-mx-2 lg:-mx-4">
+      <div className="featured-banner relative flex w-full flex-col justify-end" style={videoCoverStyle(heroVideo)}>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#09080f] via-[#09080f]/80 to-transparent"/>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09080f] via-[#09080f]/10 to-black/20"/>
+        <div className="relative z-[5] max-w-[660px] px-6 pb-8 pt-16 sm:px-10 lg:px-12 lg:pb-10 xl:max-w-[55%]">
+          <span className="inline-flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.22em] text-violet-200"><span className="h-2 w-2 rounded-full bg-violet-400"/> Featured on LOOMA</span>
+          <h1 className="mt-4 line-clamp-3 text-[clamp(30px,3.8vw,54px)] font-black leading-[1.03] tracking-[-0.045em] text-white [overflow-wrap:anywhere]">{heroVideo.title}</h1>
+          <p className="mt-3 line-clamp-2 max-w-lg text-sm leading-relaxed text-white/75 [overflow-wrap:anywhere]">{heroVideo.desc}</p>
+          <p className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold text-white/65"><span className="text-violet-300">{heroVideo.creator}</span><span>·</span><span>{heroVideo.category}</span><span>·</span><span>{heroVideo.duration}</span><span>·</span><span>{fmt(heroVideo.views)} views</span></p>
+          <div className="mt-5 flex flex-wrap gap-2.5">
+            <button onClick={()=>openVideo(heroVideo,"featured_hero")} className="flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sm font-bold text-black transition hover:bg-white/85"><Play className="h-4 w-4 fill-current"/> Watch Now</button>
+            <button onClick={()=>setDetail(heroVideo)} className="flex items-center gap-2 rounded-lg bg-white/15 px-5 py-3 text-sm font-bold text-white backdrop-blur transition hover:bg-white/25"><Info className="h-4 w-4"/> More Info</button>
+            <button onClick={()=>toggleWatchLater(heroVideo.id)} aria-label={watchLater.has(heroVideo.id)?"Remove from My List":"Add to My List"} className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/25 bg-black/25 text-white backdrop-blur transition hover:bg-white/15">{watchLater.has(heroVideo.id)?<Check className="h-5 w-5"/>:<Plus className="h-5 w-5"/>}</button>
           </div>
-          <div className="mt-3 flex gap-1.5">{visibleVideos.slice(0,5).map((v,i)=><button key={v.id} aria-label={`Show featured ${i+1}`} onClick={()=>{setHeroPreviewId(null);setHeroIdx(i);}} className={`h-1 rounded-full transition-all ${heroVideo.id===v.id?"w-9 bg-violet-300":"w-5 bg-white/35"}`}/>)}</div>
         </div>
+        <div className="absolute bottom-8 right-8 z-10 hidden items-end gap-2 xl:flex">
+          {visibleVideos.slice(0,5).map((v,i)=><button key={v.id} aria-label={`Preview ${v.title}`} aria-pressed={heroVideo.id===v.id} onClick={()=>{setHeroPreviewId(null);setHeroIdx(i);}} className={`relative h-14 w-24 overflow-hidden rounded-md border-2 text-left ${heroVideo.id===v.id?"border-white":"border-white/20 opacity-65 hover:opacity-100"}`} style={videoCoverStyle(v)}><span className="absolute inset-0 bg-gradient-to-t from-black/90 to-transparent"/><span className="absolute inset-x-1 bottom-1 truncate text-[9px] font-bold text-white">{v.title}</span></button>)}
+        </div>
+        <div className="absolute right-5 top-5 z-10 flex gap-2">
+          <button aria-label="Previous featured video" onClick={()=>{setHeroPreviewId(null);setHeroIdx((heroIdx-1+visibleVideos.length)%visibleVideos.length);}} className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/35 text-white backdrop-blur hover:bg-white/20"><ChevronLeft className="h-5 w-5"/></button>
+          <button aria-label="Next featured video" onClick={()=>{setHeroPreviewId(null);setHeroIdx((heroIdx+1)%visibleVideos.length);}} className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/35 text-white backdrop-blur hover:bg-white/20"><ChevronRight className="h-5 w-5"/></button>
+        </div>
+        <div className="absolute bottom-3 right-6 z-10 flex gap-1.5 xl:hidden">{visibleVideos.slice(0,5).map((v,i)=><button key={v.id} aria-label={`Show featured ${i+1}`} aria-pressed={heroVideo.id===v.id} onClick={()=>{setHeroPreviewId(null);setHeroIdx(i);}} className={`h-1.5 rounded-full ${heroVideo.id===v.id?"w-6 bg-white":"w-2 bg-white/40"}`}/>)}</div>
       </div>
-    </section>
-    <div className="-mx-1 sm:-mx-2 lg:-mx-4"><GenreChips/></div>
-    </>;
+    </section>;
   }
 
   return (
@@ -1962,6 +1969,7 @@ function RecommendationImpression({video}: {video: Video}) {
           {view==="home" && <div className="homepage-scroll-content">
             {!search&&<Hero/>}
             <div className="relative z-10 bg-[#0b0b12]">
+            {!search&&<GenreChips/>}
             {search&&<section aria-label={`Search results for ${search}`} className="mt-8 sm:mt-10">
               <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
