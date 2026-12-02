@@ -1981,8 +1981,18 @@ function RecommendationImpression({video}: {video: Video}) {
               </div>
               {isSearchLoading?<div role="status" className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-5 py-10 text-center text-sm text-white/50">Finding videos for your search…</div>:searchError?<div role="alert" className="rounded-2xl border border-red-300/15 bg-red-300/[0.05] px-5 py-8 text-center"><p className="font-semibold text-red-200">We couldn’t complete that search</p><p className="mt-1 text-sm text-white/55">{searchError}</p><button onClick={()=>{setSearch("");setSearchOpen(true);setSearchFocused(true);}} className="mt-4 rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-white/75 transition hover:bg-white/[0.06]">Try another search</button></div>:filtered.length?<Grid list={filtered}/>:<div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-5 py-10 text-center"><span className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-violet-400/10 text-violet-300"><Search className="h-5 w-5"/></span><p className="mt-4 font-semibold text-white/85">No videos found</p><p className="mt-1 text-sm text-white/50">Try a different title, creator, or topic.</p><button onClick={()=>{setSearch("");setSearchFocused(true);searchInputRef.current?.focus();}} className="mt-4 rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-white/75 transition hover:bg-white/[0.06]">Clear search</button></div>}
             </section>}
-            {!search && cat!=="All" && <><h2 className="mb-3 mt-7 text-xl font-black">{cat} on LOOMA</h2><Grid list={filtered}/></>}
             {!search && <>
+              <section id="homepage-video-library" className="mt-8 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 sm:mt-10 sm:p-6">
+                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-violet-300">Your next watch</p>
+                    <h2 className="mt-1 text-xl font-black sm:text-2xl">{cat==="All"?"Browse videos":`${cat} videos`}</h2>
+                    <p className="mt-1 text-sm text-white/50">Explore the latest videos from LOOMA creators.</p>
+                  </div>
+                  <span className="text-xs font-medium text-white/45">{filtered.length} {filtered.length===1?"video":"videos"}</span>
+                </div>
+                <Grid list={filtered}/>
+              </section>
               <Row title="Trending on LOOMA" list={top10} numbered icon={<TrendingUp className="h-5 w-5 text-[#A855F7]"/>}/>
               <Row title="Continue Watching" list={historyVideos} icon={<Clock className="h-5 w-5 text-[#A855F7]"/>}/>
               <Row title="Recommended for You" list={becauseWatched} icon={<Sparkles className="h-5 w-5 text-[#A855F7]"/>} emptyMessage={visibleVideos.length ? "No recommendations are available right now. Check back soon." : catalogueReady ? "There are no videos available yet. Check back soon." : "Loading videos…"}/>
