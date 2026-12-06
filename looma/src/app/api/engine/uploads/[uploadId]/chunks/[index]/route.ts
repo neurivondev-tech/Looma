@@ -9,7 +9,7 @@ type RouteContext = { params: Promise<{ uploadId: string; index: string }> };
 export async function PUT(request: NextRequest, { params }: RouteContext) {
   try {
     const { uploadId, index } = await params;
-    if (!/^[0-9a-f-]{36}$/i.test(uploadId) || !/^(0|[1-9]\d*)$/.test(index)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uploadId) || !/^(0|[1-9]\d*)$/.test(index)) {
       return NextResponse.json({ error: "Invalid upload chunk address." }, { status: 400 });
     }
     const context = await getPendingEngineUpload(request.nextUrl.searchParams.get("videoId"));
@@ -30,7 +30,6 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
       headers: {
         Authorization: `Bearer ${context.accessToken}`,
         "Content-Type": "application/octet-stream",
-        ...(lengthHeader ? { "Content-Length": lengthHeader } : {}),
       },
       body: request.body,
       // @ts-expect-error Node fetch requires duplex for streamed request bodies.
