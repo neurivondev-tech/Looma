@@ -1198,8 +1198,11 @@ export default function App(){
 
   useEffect(()=>{
     if(!accountUserId){
-      setNotifications([]);
-      setUnreadNotificationCount(0);
+      // Defer the reset so the effect does not synchronously cascade a render.
+      queueMicrotask(() => {
+        setNotifications([]);
+        setUnreadNotificationCount(0);
+      });
       return;
     }
 
