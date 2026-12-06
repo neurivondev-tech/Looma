@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     if (
       !payload || typeof payload !== "object" || Array.isArray(payload) ||
       typeof (payload as Record<string, unknown>).uploadId !== "string" ||
-      !/^[0-9a-f-]{36}$/i.test((payload as Record<string, unknown>).uploadId as string) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test((payload as Record<string, unknown>).uploadId as string) ||
       (payload as Record<string, unknown>).chunkSizeBytes !== 8 * 1024 * 1024 ||
       typeof (payload as Record<string, unknown>).totalChunks !== "number" ||
       !Number.isSafeInteger((payload as Record<string, unknown>).totalChunks) ||
