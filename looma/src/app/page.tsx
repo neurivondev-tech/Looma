@@ -179,58 +179,101 @@ function uploadToMux(
   });
 }
 
-function uploadToEngine(
+async function uploadToEngine(
   videoId: string,
   file: File,
   onProgress: (progress: number) => void,
 ): Promise<{ engineVideoId: string; publishedAt: string }> {
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    const form = new FormData();
-    form.append("file", file, file.name);
-    request.open("POST", `/api/engine/upload?videoId=${encodeURIComponent(videoId)}`);
-    request.withCredentials = true;
-    request.timeout = 15 * 60 * 1000;
-    request.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) {
-        onProgress(Math.round((event.loaded / event.total) * 100));
-      }
-    });
-    request.addEventListener("load", () => {
-      let result: unknown;
-      try {
-        result = JSON.parse(request.responseText);
-      } catch {
-        reject(new Error(`LOOMA Engine returned an invalid response (${request.status})`));
-        return;
-      }
-      if (
-        request.status < 200 || request.status >= 300 ||
-        !result || typeof result !== "object" || Array.isArray(result)
-      ) {
-        const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
-          ? result.error
-          : `LOOMA Engine upload failed (${request.status})`;
-        reject(new Error(message));
-        return;
-      }
-      const payload = result as Record<string, unknown>;
-      if (
-        payload.status !== "published" || payload.videoId !== videoId ||
-        payload.provider !== "looma-engine" || typeof payload.engineVideoId !== "string" ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.engineVideoId) ||
-        typeof payload.publishedAt !== "string"
-      ) {
-        reject(new Error("LOOMA Engine returned an invalid publication result"));
-        return;
-      }
-      resolve({ engineVideoId: payload.engineVideoId, publishedAt: payload.publishedAt });
-    });
-    request.addEventListener("error", () => reject(new Error("Could not connect to LOOMA Video Engine")));
-    request.addEventListener("abort", () => reject(new Error("LOOMA Engine upload was cancelled")));
-    request.addEventListener("timeout", () => reject(new Error("LOOMA Engine upload timed out")));
-    request.send(form);
+  const videoType = file.type || "video/mp4";
+  const base = `?videoId=${encodeURIComponent(videoId)}`;
+  const initResponse = await fetch(`/api/engine/uploads/init${base}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ fileSizeBytes: file.size, contentType: videoType }),
   });
+  const initPayload: unknown = await initResponse.json().catch(() => null);
+  if (!initResponse.ok || !initPayload || typeof initPayload !== "object" || Array.isArray(initPayload)) {
+    const message = initPayload && typeof initPayload === "object" && "error" in initPayload && typeof initPayload.error === "string"
+      ? initPayload.error : `Could not initialize upload (${initResponse.status})`;
+    throw new Error(message);
+  }
+  const session = initPayload as Record<string, unknown>;
+  if (
+    typeof session.uploadId !== "string" ||
+    typeof session.chunkSizeBytes !== "number" ||
+    !Number.isSafeInteger(session.chunkSizeBytes) || session.chunkSizeBytes < 1 ||
+    typeof session.totalChunks !== "number" ||
+    session.totalChunks !== Math.ceil(file.size / session.chunkSizeBytes)
+  ) throw new Error("LOOMA returned invalid chunk upload details");
+
+  const uploadId = session.uploadId;
+  const chunkSize = session.chunkSizeBytes;
+  const totalChunks = session.totalChunks;
+
+  const sendChunk = (index: number, chunk: Blob): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open("PUT", `/api/engine/uploads/${encodeURIComponent(uploadId)}/chunks/${index}${base}`);
+      request.withCredentials = true;
+      request.timeout = 3 * 60 * 1000;
+      request.setRequestHeader("Content-Type", "application/octet-stream");
+      request.upload.addEventListener("progress", event => {
+        if (event.lengthComputable) {
+          const sent = index * chunkSize + Math.min(event.loaded, chunk.size);
+          onProgress(Math.min(99, Math.round((sent / file.size) * 100)));
+        }
+      });
+      request.addEventListener("load", () => {
+        if (request.status >= 200 && request.status < 300) resolve();
+        else {
+          let message = `Chunk ${index + 1} upload failed (${request.status})`;
+          try {
+            const payload = JSON.parse(request.responseText) as { error?: unknown };
+            if (typeof payload.error === "string") message = payload.error;
+          } catch { /* Keep the HTTP fallback message. */ }
+          reject(new Error(message));
+        }
+      });
+      request.addEventListener("error", () => reject(new Error("Could not connect while uploading a video chunk")));
+      request.addEventListener("abort", () => reject(new Error("LOOMA Engine upload was cancelled")));
+      request.addEventListener("timeout", () => reject(new Error("Video chunk upload timed out")));
+      request.send(chunk);
+    });
+
+  try {
+    for (let index = 0; index < totalChunks; index++) {
+      const start = index * chunkSize;
+      await sendChunk(index, file.slice(start, Math.min(start + chunkSize, file.size)));
+    }
+    onProgress(100);
+
+    const completeResponse = await fetch(
+      `/api/engine/uploads/${encodeURIComponent(uploadId)}/complete${base}`,
+      { method: "POST", credentials: "same-origin" },
+    );
+    const result: unknown = await completeResponse.json().catch(() => null);
+    if (
+      !completeResponse.ok || !result || typeof result !== "object" || Array.isArray(result)
+    ) {
+      const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
+        ? result.error : `LOOMA Engine completion failed (${completeResponse.status})`;
+      throw new Error(message);
+    }
+    const payload = result as Record<string, unknown>;
+    if (
+      payload.status !== "published" || payload.videoId !== videoId ||
+      payload.provider !== "looma-engine" || typeof payload.engineVideoId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.engineVideoId) ||
+      typeof payload.publishedAt !== "string"
+    ) throw new Error("LOOMA Engine returned an invalid publication result");
+    return { engineVideoId: payload.engineVideoId, publishedAt: payload.publishedAt };
+  } catch (error) {
+    void fetch(`/api/engine/uploads/${encodeURIComponent(uploadId)}${base}`, {
+      method: "DELETE", credentials: "same-origin", keepalive: true,
+    }).catch(() => undefined);
+    throw error;
+  }
 }
 
 function videoPosterUrl(video: Video): string | undefined {
