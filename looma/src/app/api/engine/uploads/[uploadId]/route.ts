@@ -8,7 +8,7 @@ type RouteContext = { params: Promise<{ uploadId: string }> };
 export async function DELETE(request: NextRequest, { params }: RouteContext) {
   try {
     const { uploadId } = await params;
-    if (!/^[0-9a-f-]{36}$/i.test(uploadId)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uploadId)) {
       return NextResponse.json({ error: "Invalid upload session." }, { status: 400 });
     }
     const context = await getPendingEngineUpload(request.nextUrl.searchParams.get("videoId"));
