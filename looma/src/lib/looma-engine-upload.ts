@@ -4,7 +4,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 const VIDEO_ID_PATTERN =
   /^u_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ENGINE_VIDEO_ID_PATTERN = VIDEO_ID_PATTERN;
+const ENGINE_VIDEO_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

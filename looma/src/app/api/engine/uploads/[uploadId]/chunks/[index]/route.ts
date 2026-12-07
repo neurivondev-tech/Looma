@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getEngineBaseUrl } from "@/lib/looma-engine";
 import { engineErrorResponse, getPendingEngineUpload } from "@/lib/looma-engine-upload";
 
-export const runtime = "nodejs";
-
 type RouteContext = { params: Promise<{ uploadId: string; index: string }> };
 
 export async function PUT(request: NextRequest, { params }: RouteContext) {

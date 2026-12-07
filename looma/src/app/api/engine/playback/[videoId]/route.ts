@@ -56,9 +56,9 @@ export async function GET(
         );
       }
 
-      console.error("LOOMA engine playback authorization failed", {
-        status: response.status,
-      });
+      console.error(
+        `LOOMA engine playback authorization failed (HTTP ${response.status})`,
+      );
 
       return NextResponse.json(
         { error: "Video playback is temporarily unavailable" },

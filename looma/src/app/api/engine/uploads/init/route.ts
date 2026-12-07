@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getEngineBaseUrl } from "@/lib/looma-engine";
 import { engineErrorResponse, getPendingEngineUpload } from "@/lib/looma-engine-upload";
 
-export const runtime = "nodejs";
-
 export async function POST(request: NextRequest) {
   try {
     const context = await getPendingEngineUpload(request.nextUrl.searchParams.get("videoId"));
