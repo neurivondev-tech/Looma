@@ -15,7 +15,7 @@ const subscribeToHydration = () => () => {};
 const getHydratedSnapshot = () => true;
 const getServerHydratedSnapshot = () => false;
 
-type Video = { id:string; title:string; creator:string; handle:string; category:string; views:number; likes:number; duration:string; gradient:string; desc:string; creatorId?:string|null; mine?:boolean; localOnly?:boolean; recordId?:string|null; verified?:boolean; playbackId?:string|null; muxAssetId?:string|null; thumbnailUrl?:string|null; thumbnailTime?:number; createdAt?:string; publishedAt?:string|null; status?:"pending"|"published"|"failed"; failureReason?:string };
+type Video = { id:string; title:string; creator:string; handle:string; category:string; views:number; likes:number; duration:string; gradient:string; desc:string; creatorId?:string|null; mine?:boolean; localOnly?:boolean; recordId?:string|null; verified?:boolean; provider?:"mux"|"looma-engine"|null; engineVideoId?:string|null; playbackId?:string|null; muxAssetId?:string|null; thumbnailUrl?:string|null; thumbnailTime?:number; createdAt?:string; publishedAt?:string|null; status?:"pending"|"published"|"failed"; failureReason?:string };
 type CommentT = { id:string; videoId:string; author:string; text:string; likes:number; time:string; parentCommentId?:string|null; recordId?:string|null };
 type ToastT = { id:number; msg:string };
 type ReportT = { id:string; videoTitle:string; reason:string; time:string };
@@ -177,6 +177,103 @@ function uploadToMux(
     );
     request.send(file);
   });
+}
+
+async function uploadToEngine(
+  videoId: string,
+  file: File,
+  onProgress: (progress: number) => void,
+): Promise<{ engineVideoId: string; publishedAt: string }> {
+  const videoType = file.type || "video/mp4";
+  const base = `?videoId=${encodeURIComponent(videoId)}`;
+  const initResponse = await fetch(`/api/engine/uploads/init${base}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ fileSizeBytes: file.size, contentType: videoType }),
+  });
+  const initPayload: unknown = await initResponse.json().catch(() => null);
+  if (!initResponse.ok || !initPayload || typeof initPayload !== "object" || Array.isArray(initPayload)) {
+    const message = initPayload && typeof initPayload === "object" && "error" in initPayload && typeof initPayload.error === "string"
+      ? initPayload.error : `Could not initialize upload (${initResponse.status})`;
+    throw new Error(message);
+  }
+  const session = initPayload as Record<string, unknown>;
+  if (
+    typeof session.uploadId !== "string" ||
+    typeof session.chunkSizeBytes !== "number" ||
+    !Number.isSafeInteger(session.chunkSizeBytes) || session.chunkSizeBytes < 1 ||
+    typeof session.totalChunks !== "number" ||
+    session.totalChunks !== Math.ceil(file.size / session.chunkSizeBytes)
+  ) throw new Error("LOOMA returned invalid chunk upload details");
+
+  const uploadId = session.uploadId;
+  const chunkSize = session.chunkSizeBytes;
+  const totalChunks = session.totalChunks;
+
+  const sendChunk = (index: number, chunk: Blob): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open("PUT", `/api/engine/uploads/${encodeURIComponent(uploadId)}/chunks/${index}${base}`);
+      request.withCredentials = true;
+      request.timeout = 3 * 60 * 1000;
+      request.setRequestHeader("Content-Type", "application/octet-stream");
+      request.upload.addEventListener("progress", event => {
+        if (event.lengthComputable) {
+          const sent = index * chunkSize + Math.min(event.loaded, chunk.size);
+          onProgress(Math.min(99, Math.round((sent / file.size) * 100)));
+        }
+      });
+      request.addEventListener("load", () => {
+        if (request.status >= 200 && request.status < 300) resolve();
+        else {
+          let message = `Chunk ${index + 1} upload failed (${request.status})`;
+          try {
+            const payload = JSON.parse(request.responseText) as { error?: unknown };
+            if (typeof payload.error === "string") message = payload.error;
+          } catch { /* Keep the HTTP fallback message. */ }
+          reject(new Error(message));
+        }
+      });
+      request.addEventListener("error", () => reject(new Error("Could not connect while uploading a video chunk")));
+      request.addEventListener("abort", () => reject(new Error("LOOMA Engine upload was cancelled")));
+      request.addEventListener("timeout", () => reject(new Error("Video chunk upload timed out")));
+      request.send(chunk);
+    });
+
+  try {
+    for (let index = 0; index < totalChunks; index++) {
+      const start = index * chunkSize;
+      await sendChunk(index, file.slice(start, Math.min(start + chunkSize, file.size)));
+    }
+    onProgress(100);
+
+    const completeResponse = await fetch(
+      `/api/engine/uploads/${encodeURIComponent(uploadId)}/complete${base}`,
+      { method: "POST", credentials: "same-origin" },
+    );
+    const result: unknown = await completeResponse.json().catch(() => null);
+    if (
+      !completeResponse.ok || !result || typeof result !== "object" || Array.isArray(result)
+    ) {
+      const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
+        ? result.error : `LOOMA Engine completion failed (${completeResponse.status})`;
+      throw new Error(message);
+    }
+    const payload = result as Record<string, unknown>;
+    if (
+      payload.status !== "published" || payload.videoId !== videoId ||
+      payload.provider !== "looma-engine" || typeof payload.engineVideoId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.engineVideoId) ||
+      typeof payload.publishedAt !== "string"
+    ) throw new Error("LOOMA Engine returned an invalid publication result");
+    return { engineVideoId: payload.engineVideoId, publishedAt: payload.publishedAt };
+  } catch (error) {
+    void fetch(`/api/engine/uploads/${encodeURIComponent(uploadId)}${base}`, {
+      method: "DELETE", credentials: "same-origin", keepalive: true,
+    }).catch(() => undefined);
+    throw error;
+  }
 }
 
 function videoPosterUrl(video: Video): string | undefined {
@@ -545,6 +642,273 @@ function TrackedMuxPlayer({video,sourceShelf,onViewCount}:{video:Video;sourceShe
   />;
 }
 
+function TrackedEnginePlayer({video,sourceShelf,onViewCount}:{video:Video;sourceShelf:string|null;onViewCount:(views:number)=>void}){
+  const playerRef=useRef<HTMLVideoElement|null>(null);
+  const eventQueueRef=useRef<Promise<void>>(Promise.resolve());
+  const progressTimerRef=useRef<ReturnType<typeof setInterval>|null>(null);
+  const [playbackError,setPlaybackError]=useState("");
+  const trackerRef=useRef({
+    isPlaying:false,
+    isSeeking:false,
+    isBuffering:false,
+    hasPlaySincePause:false,
+    hasCompleted:false,
+    lastPosition:null as number|null,
+    lastUpdateAt:null as number|null,
+    watchedSinceLastEvent:0,
+  });
+
+  function setPlaybackBaseline(){
+    const player=playerRef.current;
+    const tracker=trackerRef.current;
+    tracker.lastPosition=player?.currentTime ?? null;
+    tracker.lastUpdateAt=performance.now();
+  }
+
+  function clearProgressTimer(){
+    if(progressTimerRef.current!==null){
+      clearInterval(progressTimerRef.current);
+      progressTimerRef.current=null;
+    }
+  }
+
+  function enqueueEvent(eventType:PlaybackEventType){
+    const player=playerRef.current;
+    const tracker=trackerRef.current;
+    const playerDuration=player?.duration;
+    const durationSeconds=typeof playerDuration==="number" && Number.isFinite(playerDuration) && playerDuration>0
+      ? playerDuration
+      : parseDurationSeconds(video.duration);
+    const currentPosition=player?.currentTime ?? 0;
+    const playbackPositionSeconds=eventType==="complete" && durationSeconds!==null
+      ? durationSeconds
+      : Math.max(0,currentPosition);
+    const completionRatio=eventType==="complete"
+      ? 1
+      : durationSeconds
+        ? Math.min(1,Math.max(0,playbackPositionSeconds/durationSeconds))
+        : 0;
+    const payload={
+      eventType,
+      videoId:video.id,
+      catalogueRecordId:video.recordId??video.id,
+      playbackPositionSeconds,
+      watchedSeconds:Math.round(tracker.watchedSinceLastEvent*1000)/1000,
+      durationSeconds,
+      completionRatio,
+      recommendationSourceShelf:sourceShelf,
+    };
+    tracker.watchedSinceLastEvent=0;
+
+    eventQueueRef.current=eventQueueRef.current.then(async()=>{
+      const authClient=createAuthClient();
+      const {data,error}=await authClient.auth.getSession();
+      if(error) throw error;
+      if(!data.session) return;
+
+      const response=await fetch("/api/looma/video-events",{
+        method:"POST",
+        credentials:"same-origin",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(payload),
+        signal:AbortSignal.timeout(8000),
+      });
+      if(response.status===401) return;
+      if(!response.ok) throw new Error(`Playback tracking failed (${response.status})`);
+      if(response.status!==204){
+        const result:unknown=await response.json();
+        if(result && typeof result==="object" && !Array.isArray(result) &&
+          "viewCount" in result && typeof result.viewCount==="number" &&
+          Number.isSafeInteger(result.viewCount) && result.viewCount>=0){
+          onViewCount(result.viewCount);
+        }
+      }
+    }).catch(error=>console.warn("Could not save LOOMA playback activity",error));
+  }
+
+  function startProgressTimer(){
+    if(progressTimerRef.current!==null) return;
+    progressTimerRef.current=setInterval(()=>{
+      const tracker=trackerRef.current;
+      if(tracker.isPlaying && !tracker.isSeeking && !tracker.isBuffering && tracker.watchedSinceLastEvent>0){
+        enqueueEvent("progress");
+      }
+    },15000);
+  }
+
+  function handlePlay(){
+    const tracker=trackerRef.current;
+    if(!tracker.isPlaying){
+      tracker.isPlaying=true;
+      tracker.isBuffering=false;
+      if(tracker.hasCompleted){tracker.hasCompleted=false;tracker.hasPlaySincePause=false;}
+      if(!tracker.hasPlaySincePause){tracker.hasPlaySincePause=true;enqueueEvent("play");}
+      setPlaybackBaseline();
+    }
+    if(!tracker.isSeeking && !tracker.isBuffering) startProgressTimer();
+  }
+
+  function handlePlaying(){
+    const tracker=trackerRef.current;
+    tracker.isBuffering=false;
+    if(!tracker.isPlaying) handlePlay();
+    setPlaybackBaseline();
+    if(!tracker.isSeeking) startProgressTimer();
+  }
+
+  function handleTimeUpdate(){
+    const player=playerRef.current;
+    const tracker=trackerRef.current;
+    if(!player || !tracker.isPlaying || tracker.isSeeking || tracker.isBuffering) return;
+    const now=performance.now();
+    const position=player.currentTime;
+    if(tracker.lastPosition!==null && tracker.lastUpdateAt!==null){
+      const mediaAdvance=position-tracker.lastPosition;
+      const elapsedSeconds=Math.max(0,(now-tracker.lastUpdateAt)/1000);
+      const expectedMaximum=elapsedSeconds*Math.max(0,player.playbackRate)+1;
+      if(mediaAdvance>0 && mediaAdvance<=expectedMaximum) tracker.watchedSinceLastEvent+=mediaAdvance;
+    }
+    tracker.lastPosition=position;
+    tracker.lastUpdateAt=now;
+  }
+
+  function handlePause(){
+    const tracker=trackerRef.current;
+    if(!tracker.isPlaying || tracker.hasCompleted) return;
+    handleTimeUpdate();
+    tracker.isPlaying=false;
+    tracker.isSeeking=false;
+    tracker.isBuffering=false;
+    tracker.hasPlaySincePause=false;
+    tracker.lastPosition=null;
+    tracker.lastUpdateAt=null;
+    clearProgressTimer();
+    enqueueEvent("pause");
+  }
+
+  function handleEnded(){
+    const tracker=trackerRef.current;
+    if(tracker.hasCompleted) return;
+    handleTimeUpdate();
+    tracker.hasCompleted=true;
+    tracker.isPlaying=false;
+    tracker.isSeeking=false;
+    tracker.isBuffering=false;
+    tracker.lastPosition=null;
+    tracker.lastUpdateAt=null;
+    clearProgressTimer();
+    enqueueEvent("complete");
+  }
+
+  useEffect(()=>{
+    const media=playerRef.current;
+    if(!media || !video.recordId || video.provider!=="looma-engine"){
+      setPlaybackError("This LOOMA Engine video is not available.");
+      return;
+    }
+    const activeMedia=media;
+
+    let hls:import("hls.js").default|null=null;
+    let disposed=false;
+    const controller=new AbortController();
+    const playbackPath=`/api/engine/hls/${encodeURIComponent(video.recordId)}/index.m3u8`;
+
+    async function loadPlayback(){
+      try{
+        const response=await fetch(`/api/engine/playback/${encodeURIComponent(video.recordId!)}`,{
+          credentials:"same-origin",
+          cache:"no-store",
+          signal:controller.signal,
+        });
+        const result:unknown=await response.json().catch(()=>null);
+        if(!response.ok || !result || typeof result!=="object" || !("playlist" in result) || typeof result.playlist!=="string"){
+          const message=result && typeof result==="object" && "error" in result && typeof result.error==="string"
+            ? result.error
+            : "Could not authorize video playback";
+          throw new Error(message);
+        }
+        const playlist=new URL(result.playlist,window.location.origin);
+        if(playlist.origin!==window.location.origin || playlist.pathname!==playbackPath || !playlist.searchParams.has("token")){
+          throw new Error("The playback service returned an invalid playlist URL");
+        }
+        if(disposed) return;
+
+        if(activeMedia.canPlayType("application/vnd.apple.mpegurl")){
+          activeMedia.src=playlist.toString();
+          activeMedia.load();
+          return;
+        }
+
+        const {default:Hls}=await import("hls.js");
+        if(disposed) return;
+        if(!Hls.isSupported()) throw new Error("This browser does not support HLS playback");
+        hls=new Hls();
+        hls.on(Hls.Events.MEDIA_ATTACHED,()=>hls?.loadSource(playlist.toString()));
+        hls.on(Hls.Events.ERROR,(_event,data)=>{
+          if(data.fatal) setPlaybackError("Video playback stopped unexpectedly. Please try again.");
+        });
+        hls.attachMedia(activeMedia);
+      }catch(error){
+        if(!disposed && !(error instanceof DOMException && error.name==="AbortError")){
+          setPlaybackError(error instanceof Error?error.message:"Video playback is unavailable");
+        }
+      }
+    }
+
+    setPlaybackError("");
+    void loadPlayback();
+    return ()=>{
+      disposed=true;
+      controller.abort();
+      hls?.destroy();
+      media.pause();
+      media.removeAttribute("src");
+      media.load();
+      clearProgressTimer();
+    };
+  },[video.recordId,video.provider]);
+
+  useEffect(()=>()=>clearProgressTimer(),[]);
+
+  return <>
+    <video
+      ref={playerRef}
+      className="h-full w-full object-contain"
+      controls
+      autoPlay
+      playsInline
+      preload="metadata"
+      poster={videoPosterUrl(video)}
+      onPlay={handlePlay}
+      onPlaying={handlePlaying}
+      onTimeUpdate={handleTimeUpdate}
+      onPause={handlePause}
+      onSeeking={()=>{
+        const tracker=trackerRef.current;
+        tracker.isSeeking=true;
+        tracker.lastPosition=null;
+        tracker.lastUpdateAt=null;
+        clearProgressTimer();
+      }}
+      onSeeked={()=>{
+        const tracker=trackerRef.current;
+        tracker.isSeeking=false;
+        setPlaybackBaseline();
+        if(tracker.isPlaying && !tracker.isBuffering) startProgressTimer();
+      }}
+      onWaiting={()=>{
+        const tracker=trackerRef.current;
+        tracker.isBuffering=true;
+        tracker.lastPosition=null;
+        tracker.lastUpdateAt=null;
+        clearProgressTimer();
+      }}
+      onEnded={handleEnded}
+    />
+    {playbackError && <div role="alert" className="absolute inset-0 flex items-center justify-center bg-black/80 p-6 text-center text-sm font-semibold text-white">{playbackError}</div>}
+  </>;
+}
+
 function playLoomaScrollCue(audioRef:{current:AudioContext|null}){
   if(typeof window==="undefined" || !window.AudioContext) return;
   const context=audioRef.current ?? new window.AudioContext();
@@ -631,6 +995,7 @@ export default function App(){
   const [uploadGrad,setUploadGrad]=useState(0);
   const [uploadStage,setUploadStage]=useState<"form"|"uploading"|"processing"|"pending"|"failed"|"done">("form");
   const [uploadMode,setUploadMode]=useState<"local"|"cloud">("cloud");
+  const [uploadProvider,setUploadProvider]=useState<"mux"|"looma-engine">("mux");
   const [uploadFile,setUploadFile]=useState<File|null>(null);
   const [uploadThumbnail,setUploadThumbnail]=useState<string|null>(null);
   const [uploadQuality,setUploadQuality]=useState<"basic"|"plus"|"premium">("basic");
@@ -833,8 +1198,11 @@ export default function App(){
 
   useEffect(()=>{
     if(!accountUserId){
-      setNotifications([]);
-      setUnreadNotificationCount(0);
+      // Defer the reset so the effect does not synchronously cascade a render.
+      queueMicrotask(() => {
+        setNotifications([]);
+        setUnreadNotificationCount(0);
+      });
       return;
     }
 
@@ -1310,6 +1678,37 @@ export default function App(){
 
       setPendingUploads(current=>[pendingVideo!,...current.filter(video=>video.recordId!==pendingVideo!.recordId)]);
       setUploadStage("uploading");
+      if(uploadProvider==="looma-engine"){
+        const uploaded=await uploadToEngine(pendingVideo.recordId!,uploadFile!,progress=>{
+          setUploadProgress(progress);
+          if(progress>=100) setUploadStage("processing");
+        });
+        const fallbackVideo:Video={
+          ...pendingVideo,
+          provider:"looma-engine",
+          engineVideoId:uploaded.engineVideoId,
+          status:"published",
+          publishedAt:uploaded.publishedAt,
+        };
+        let publishedVideo=fallbackVideo;
+        try{
+          const catalogue=await requestVideoApi("GET");
+          if(isVideoCatalogueResponse(catalogue)){
+            const persisted=catalogue.videos.filter(isVideo).find(video=>video.recordId===pendingVideo!.recordId);
+            if(persisted) publishedVideo=persisted;
+          }
+        }catch(error){
+          console.warn("Could not refresh the published Engine video",error);
+        }
+        setVideos(current=>[publishedVideo,...current.filter(video=>video.id!==publishedVideo.id)]);
+        setPendingUploads(current=>current.filter(video=>video.recordId!==pendingVideo!.recordId));
+        setLastPublishedId(publishedVideo.id);
+        setBackendNote("");
+        setUploadProgress(100);
+        setUploadStage("done");
+        toast("Video processed and published");
+        return;
+      }
       const createdResponse=await fetch("/api/mux/upload",{
         method:"POST",
         credentials:"same-origin",
@@ -1355,6 +1754,29 @@ export default function App(){
       toast("Upload saved as pending; Mux is still processing");
     }catch(error){
       const message=error instanceof Error?error.message:"Video upload failed";
+      if(pendingVideo && uploadProvider==="looma-engine"){
+        try{
+          const catalogue=await requestVideoApi("GET");
+          if(isVideoCatalogueResponse(catalogue)){
+            const published=catalogue.videos.filter(isVideo).find(video=>
+              video.recordId===pendingVideo!.recordId && video.status==="published" &&
+              video.provider==="looma-engine" && Boolean(video.engineVideoId),
+            );
+            if(published){
+              setVideos(current=>[published,...current.filter(video=>video.id!==published.id)]);
+              setPendingUploads(current=>current.filter(video=>video.recordId!==pendingVideo!.recordId));
+              setLastPublishedId(published.id);
+              setBackendNote("");
+              setUploadProgress(100);
+              setUploadStage("done");
+              toast("Video processed and published");
+              return;
+            }
+          }
+        }catch(recoveryError){
+          console.warn("Could not confirm Engine publication after upload error",recoveryError);
+        }
+      }
       if(pendingVideo){
         await failPendingUpload(pendingVideo,message);
       }else{
@@ -1366,7 +1788,7 @@ export default function App(){
     }
   }
   function closeUpload(){
-    setShowUpload(false); setUploadStage("form"); setUploadTitle(""); setUploadDesc(""); setUploadCat(""); setUploadMode("cloud"); setUploadFile(null); setUploadThumbnail(null); setUploadQuality("basic"); setUploadNormalizeAudio(false); setUploadThumbnailTime("1"); setUploadProgress(0); setUploadError(""); setLastPublishedId(null); setActiveUploadId(null);
+    setShowUpload(false); setUploadStage("form"); setUploadTitle(""); setUploadDesc(""); setUploadCat(""); setUploadMode("cloud"); setUploadProvider("mux"); setUploadFile(null); setUploadThumbnail(null); setUploadQuality("basic"); setUploadNormalizeAudio(false); setUploadThumbnailTime("1"); setUploadProgress(0); setUploadError(""); setLastPublishedId(null); setActiveUploadId(null);
   }
   function watchPublished(){
     const v = videos.find(x=>x.id===lastPublishedId);
@@ -1514,7 +1936,7 @@ export default function App(){
   const myVideos = visibleVideos.filter(v=>v.mine);
   const publishedVideos = visibleVideos.filter(video =>
     video.status==="published" &&
-    Boolean(video.recordId && video.playbackId) &&
+    Boolean(video.recordId && (video.playbackId || (video.provider==="looma-engine" && video.engineVideoId))) &&
     !video.localOnly,
   );
   const upNext = publishedVideos
@@ -1998,13 +2420,17 @@ function RecommendationImpression({video}: {video: Video}) {
             <button onClick={()=>setView("home")} className="mb-3 flex items-center gap-1 text-sm font-bold text-[var(--muted)]">← Back to browse</button>
             <div key={selected.id} className="watch-player-sticky overflow-hidden rounded-2xl border border-[#292D42] bg-[#080A12] shadow-[0_28px_90px_rgba(0,0,0,.65)] ring-1 ring-[#7546E8]/10 sm:rounded-3xl">
               <div className="relative aspect-video w-full overflow-hidden bg-[#080A12] ring-1 ring-inset ring-white/[0.04]" style={videoCoverStyle(selected)}>
-                {selected.playbackId ?
+                {selected.provider==="looma-engine" && selected.engineVideoId ?
+                  <TrackedEnginePlayer key={selected.id} video={selected} sourceShelf={playbackSourceShelf} onViewCount={views=>{
+                    setVideos(current=>current.map(video=>video.id===selected.id?{...video,views}:video));
+                    setHistoryIds(current=>[selected.id,...current.filter(id=>id!==selected.id)].slice(0,40));
+                  }} /> : selected.provider!=="looma-engine" && selected.playbackId ?
                   <TrackedMuxPlayer key={selected.id} video={selected} sourceShelf={playbackSourceShelf} onViewCount={views=>{
                     setVideos(current=>current.map(video=>video.id===selected.id?{...video,views}:video));
                     setHistoryIds(current=>[selected.id,...current.filter(id=>id!==selected.id)].slice(0,40));
                   }} /> :
                   <div className="absolute inset-0 flex items-end bg-gradient-to-t from-black/95 via-black/35 to-transparent p-5 sm:p-8">
-                    <div className="max-w-xl text-white"><span className="rounded-full border border-white/15 bg-black/30 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em]">{selected.category}</span><h2 className="mt-4 text-2xl font-black sm:text-3xl">Playback unavailable</h2><p className="mt-2 text-sm leading-relaxed text-white/70">This catalogue entry does not have a video file attached yet. Choose a LOOMA upload with Mux playback to watch it here.</p></div>
+                    <div className="max-w-xl text-white"><span className="rounded-full border border-white/15 bg-black/30 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em]">{selected.category}</span><h2 className="mt-4 text-2xl font-black sm:text-3xl">Playback unavailable</h2><p className="mt-2 text-sm leading-relaxed text-white/70">This catalogue entry does not have a published video file attached yet.</p></div>
                   </div>}
               </div>
             </div>
@@ -2103,7 +2529,7 @@ function RecommendationImpression({video}: {video: Video}) {
 
           {view==="studio" && <><div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-2xl font-black">Creator Studio</h2><p className="mt-1 text-sm text-[var(--muted)]">Manage your uploads and publishing status.</p></div><div className="flex gap-2"><Link href="/studio" className="rounded-full bg-[var(--surface2)] px-4 py-2.5 text-sm font-bold">Analytics dashboard</Link><button onClick={()=>setShowUpload(true)} className="netflix-gradient flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-white"><Plus className="h-4 w-4"/> New video</button></div></div>
             {pendingUploads.length>0&&<div className="mt-4 rounded-2xl border border-amber-400/30 bg-[var(--surface)] p-5"><h3 className="font-black">Pending uploads</h3><p className="mt-1 text-xs text-[var(--muted)]">These records are saved to your account and will stay here while Mux finishes processing.</p><div className="mt-3 divide-y divide-[var(--line)]">{pendingUploads.map(upload=><div key={upload.recordId??upload.id} className="flex flex-wrap items-center gap-3 py-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{upload.title}</p><p className="text-xs text-[var(--muted)]">{upload.status==="failed"?"Failed":"Processing"}{upload.failureReason?` · ${upload.failureReason}`:""}</p></div>{upload.status==="pending"&&<button disabled={checkingUploadIds.has(upload.recordId??upload.id)} onClick={()=>void refreshPendingUpload(upload)} className="rounded-full bg-[var(--primary)] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">{checkingUploadIds.has(upload.recordId??upload.id)?"Checking…":"Check status"}</button>}</div>)}</div></div>}
-            <div className="mt-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="flex items-center gap-2 font-black"><Upload className="h-4 w-4 text-[var(--primary)]"/> My Uploads</h3><p className="mt-1 text-xs text-[var(--muted)]">Mux videos are saved to your LOOMA account. Metadata-only previews stay on this device.</p></div><span className="rounded-full bg-[var(--surface2)] px-3 py-1 text-xs font-bold">{myVideos.filter(video=>video.playbackId).length} Mux videos • {myVideos.filter(video=>video.localOnly).length} local previews</span></div>{myVideos.length===0 ? <p className="mt-4 text-sm text-[var(--muted)]">No uploads yet. Use Publish a video to create your first saved entry.</p> : <div className="mt-4 divide-y divide-[var(--line)]">{myVideos.map(v=><div key={v.id} className="flex items-center gap-3 py-3"><span className="flex h-14 w-24 shrink-0 items-center justify-center rounded-lg" style={videoCoverStyle(v)}><Play className="h-5 w-5 fill-white text-white"/></span><div className="min-w-0 flex-1"><p className="truncate font-bold [overflow-wrap:anywhere]">{v.title}</p><p className="text-xs text-[var(--muted)]">{v.category} • {fmt(v.views)} views • {v.localOnly?"local device preview":"LOOMA account record"}</p><PublishedTime video={v}/></div><button onClick={()=>openVideo(v)} className="rounded-full bg-[var(--primary)] px-3 py-1.5 text-xs font-bold text-white">{v.localOnly?"View":"Play"}</button><button onClick={()=>deleteVideo(v)} className="rounded-full bg-red-500/15 px-3 py-1.5 text-xs font-bold text-red-400">Delete</button></div>)}</div>}</div>
+            <div className="mt-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="flex items-center gap-2 font-black"><Upload className="h-4 w-4 text-[var(--primary)]"/> My Uploads</h3><p className="mt-1 text-xs text-[var(--muted)]">Cloud videos are saved to your LOOMA account. Metadata-only previews stay on this device.</p></div><span className="rounded-full bg-[var(--surface2)] px-3 py-1 text-xs font-bold">{myVideos.filter(video=>video.playbackId||(video.provider==="looma-engine"&&video.engineVideoId)).length} published videos • {myVideos.filter(video=>video.localOnly).length} local previews</span></div>{myVideos.length===0 ? <p className="mt-4 text-sm text-[var(--muted)]">No uploads yet. Use Publish a video to create your first saved entry.</p> : <div className="mt-4 divide-y divide-[var(--line)]">{myVideos.map(v=><div key={v.id} className="flex items-center gap-3 py-3"><span className="flex h-14 w-24 shrink-0 items-center justify-center rounded-lg" style={videoCoverStyle(v)}><Play className="h-5 w-5 fill-white text-white"/></span><div className="min-w-0 flex-1"><p className="truncate font-bold [overflow-wrap:anywhere]">{v.title}</p><p className="text-xs text-[var(--muted)]">{v.category} • {fmt(v.views)} views • {v.localOnly?"local device preview":"LOOMA account record"}</p><PublishedTime video={v}/></div><button onClick={()=>openVideo(v)} className="rounded-full bg-[var(--primary)] px-3 py-1.5 text-xs font-bold text-white">{v.localOnly?"View":"Play"}</button><button onClick={()=>deleteVideo(v)} className="rounded-full bg-red-500/15 px-3 py-1.5 text-xs font-bold text-red-400">Delete</button></div>)}</div>}</div>
             <div className="mt-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4"><h3 className="font-black">Your videos</h3>{myVideos.length===0 && <p className="mt-3 text-sm text-[var(--muted)]">No uploads yet. Publish your first video to see it here and in the feed.</p>}<div className="mt-3 divide-y divide-[var(--line)]">{myVideos.map(v=><div key={v.id} className="flex items-center gap-3 py-3"><span className="flex h-14 w-24 shrink-0 items-center justify-center rounded-lg" style={videoCoverStyle(v)}><Play className="h-5 w-5 fill-white text-white"/></span><div className="min-w-0 flex-1"><p className="truncate font-bold [overflow-wrap:anywhere]">{v.title}</p><p className="text-xs text-[var(--muted)]">{v.category} • {fmt(v.views)} views • {v.status==="published"?"Published":v.status==="failed"?"Failed":"Processing"}</p></div><button onClick={()=>{setEditing(v); setEditTitle(v.title); setEditDesc(v.desc); setEditCategory(v.category);}} className="rounded-full p-2 hover:bg-[var(--surface2)]" aria-label="Edit video"><Pencil className="h-4 w-4"/></button><button onClick={()=>deleteVideo(v)} className="rounded-full p-2 hover:bg-[var(--surface2)]" aria-label="Delete video"><Trash2 className="h-4 w-4 text-red-400"/></button></div>)}</div></div></>}
 
           {view==="settings" && <><h2 className="text-2xl font-black">Settings</h2><p className="mt-1 text-sm text-[var(--muted)]">Make Looma yours.</p><div className="mt-5 grid gap-4 lg:grid-cols-2">
@@ -2160,9 +2586,16 @@ function RecommendationImpression({video}: {video: Video}) {
                       <select id="upload-category" value={uploadCat} onChange={event=>setUploadCat(event.target.value)} className="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2.5 text-sm outline-none"><option value="">Select a category</option>{CATS.filter(category=>category!=="All").map(category=><option key={category}>{category}</option>)}</select>
                     </div>
                     <div className="grid grid-cols-2 gap-2" role="group" aria-label="Upload mode">
-                      <button onClick={()=>setUploadMode("cloud")} className={`rounded-full py-2.5 text-sm font-bold ${uploadMode==="cloud"?"bg-[var(--primary)] text-white":"bg-[var(--surface2)]"}`}>Mux direct upload</button>
+                      <button onClick={()=>setUploadMode("cloud")} className={`rounded-full py-2.5 text-sm font-bold ${uploadMode==="cloud"?"bg-[var(--primary)] text-white":"bg-[var(--surface2)]"}`}>Upload video file</button>
                       <button onClick={()=>setUploadMode("local")} className={`rounded-full py-2.5 text-sm font-bold ${uploadMode==="local"?"bg-[var(--primary)] text-white":"bg-[var(--surface2)]"}`}>Local metadata preview</button>
                     </div>
+                    {uploadMode==="cloud" && <div>
+                      <p className="mb-2 text-xs font-bold">Upload provider</p>
+                      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Upload provider">
+                        <button type="button" aria-pressed={uploadProvider==="looma-engine"} onClick={()=>setUploadProvider("looma-engine")} className={`rounded-full py-2.5 text-sm font-bold ${uploadProvider==="looma-engine"?"bg-[var(--primary)] text-white":"bg-[var(--surface2)]"}`}>LOOMA Video Engine</button>
+                        <button type="button" aria-pressed={uploadProvider==="mux"} onClick={()=>setUploadProvider("mux")} className={`rounded-full py-2.5 text-sm font-bold ${uploadProvider==="mux"?"bg-[var(--primary)] text-white":"bg-[var(--surface2)]"}`}>Mux</button>
+                      </div>
+                    </div>}
                     {uploadMode === "cloud" && (
                       <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
                         <label htmlFor="video-file" className="block text-xs font-bold">Video file · MP4, WebM, or MOV</label>
@@ -2170,7 +2603,7 @@ function RecommendationImpression({video}: {video: Video}) {
                         {uploadFile && <p className="break-all text-xs text-[var(--muted)]">{uploadFile.name} · {(uploadFile.size / (1024 * 1024)).toFixed(1)} MB</p>}
                       </div>
                     )}
-                    {uploadMode === "local" && <p className="rounded-xl bg-[var(--surface2)] p-3 text-xs leading-relaxed text-[var(--muted)]">Save a video listing without sending a video file to Mux.</p>}
+                    {uploadMode === "local" && <p className="rounded-xl bg-[var(--surface2)] p-3 text-xs leading-relaxed text-[var(--muted)]">Save a video listing without uploading a video file.</p>}
                   </div>
 
                   <div className="space-y-4">
@@ -2186,7 +2619,7 @@ function RecommendationImpression({video}: {video: Video}) {
                       <p className="mt-2 text-[11px] leading-relaxed text-[var(--muted)]">Images are resized and optimized before saving.</p>
                     </div>
 
-                    {uploadMode === "cloud" ? (
+                    {uploadMode === "cloud" && uploadProvider==="mux" ? (
                       <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
                         <h4 className="text-xs font-black">Mux processing settings</h4>
                         <div>
@@ -2207,13 +2640,13 @@ function RecommendationImpression({video}: {video: Video}) {
                       </div>
                     )}
 
-                    <button onClick={publishVideo} disabled={uploadStage!=="form"} className="netflix-gradient w-full rounded-full py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-50">{uploadMode==="cloud"?"Upload video to Mux":"Save local preview"}</button>
+                    <button onClick={publishVideo} disabled={uploadStage!=="form"} className="netflix-gradient w-full rounded-full py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-50">{uploadMode==="local"?"Save local preview":`Upload video to ${uploadProvider==="mux"?"Mux":"LOOMA Video Engine"}`}</button>
                   </div>
                 </div>
               )}
 
-              {uploadStage === "uploading" && <div className="p-8 text-center" role="status" aria-live="polite"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--primary)]/15"><Upload className="h-6 w-6 text-[var(--primary)]"/></div><h4 className="mt-4 font-black">Uploading to Mux</h4><p className="mt-1 text-sm text-[var(--muted)]">Keep this window open while your video is sent securely.</p><div className="mx-auto mt-5 max-w-md"><div className="mb-2 flex justify-between text-xs font-bold"><span>Video upload</span><span>{uploadProgress}%</span></div><div className="h-2 overflow-hidden rounded-full bg-[var(--surface2)]"><div className="h-full rounded-full bg-[var(--primary)] transition-[width]" style={{width:`${uploadProgress}%`}}/></div></div></div>}
-              {uploadStage === "processing" && <div className="flex flex-col items-center p-10 text-center" role="status" aria-live="polite"><div className="h-10 w-10 animate-spin rounded-full border-4 border-[var(--line)] border-t-[var(--primary)]"/><h4 className="mt-4 font-black">{uploadMode==="cloud"?"Processing your video with Mux…":"Saving your video entry…"}</h4><p className="mt-1 max-w-md text-sm text-[var(--muted)]">{uploadMode==="cloud"?"Mux is preparing your video for playback. This can take a few minutes.":"Saving the title, description, and cover."}</p></div>}
+              {uploadStage === "uploading" && <div className="p-8 text-center" role="status" aria-live="polite"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--primary)]/15"><Upload className="h-6 w-6 text-[var(--primary)]"/></div><h4 className="mt-4 font-black">Uploading to {uploadProvider==="mux"?"Mux":"LOOMA Video Engine"}</h4><p className="mt-1 text-sm text-[var(--muted)]">Keep this window open while your video is sent securely.</p><div className="mx-auto mt-5 max-w-md"><div className="mb-2 flex justify-between text-xs font-bold"><span>Video upload</span><span>{uploadProgress}%</span></div><div className="h-2 overflow-hidden rounded-full bg-[var(--surface2)]"><div className="h-full rounded-full bg-[var(--primary)] transition-[width]" style={{width:`${uploadProgress}%`}}/></div></div></div>}
+              {uploadStage === "processing" && <div className="flex flex-col items-center p-10 text-center" role="status" aria-live="polite"><div className="h-10 w-10 animate-spin rounded-full border-4 border-[var(--line)] border-t-[var(--primary)]"/><h4 className="mt-4 font-black">{uploadMode==="cloud"?`Processing your video with ${uploadProvider==="mux"?"Mux":"LOOMA Video Engine"}…`:"Saving your video entry…"}</h4><p className="mt-1 max-w-md text-sm text-[var(--muted)]">{uploadMode==="cloud"?`${uploadProvider==="mux"?"Mux":"LOOMA Video Engine"} is preparing your video for playback. This can take a few minutes.`:"Saving the title, description, and cover."}</p></div>}
               {uploadStage === "pending" && <div className="p-8 text-center"><Clock className="mx-auto h-12 w-12 text-amber-400"/><h4 className="mt-3 font-black">Upload saved · Processing</h4><p className="mt-2 text-sm text-[var(--muted)]">{uploadError}</p><div className="mt-5 flex flex-col gap-2"><button onClick={()=>{const upload=pendingUploads.find(item=>item.id===activeUploadId);if(upload)void refreshPendingUpload(upload,true);}} className="rounded-full bg-[var(--primary)] py-3 text-sm font-bold text-white">Check Mux status</button><button onClick={()=>{closeUpload();setView("studio");}} className="rounded-full bg-[var(--surface2)] py-3 text-sm font-bold">Go to Studio</button><button onClick={closeUpload} className="rounded-full py-2 text-sm font-bold">Close</button></div></div>}
               {uploadStage === "failed" && <div className="p-8 text-center"><X className="mx-auto h-12 w-12 text-red-400"/><h4 className="mt-3 font-black">Upload failed</h4><p className="mt-2 text-sm text-[var(--muted)]">{uploadError||"LOOMA could not save this upload."}</p><div className="mt-5 flex flex-col gap-2"><button onClick={()=>{closeUpload();setView("studio");}} className="rounded-full bg-[var(--surface2)] py-3 text-sm font-bold">Go to Studio</button><button onClick={closeUpload} className="rounded-full py-2 text-sm font-bold">Close</button></div></div>}
               {uploadStage === "done" && <div className="p-8 text-center"><CircleCheck className="mx-auto h-12 w-12 text-green-500"/><h4 className="mt-3 font-black">{uploadMode==="cloud"?"Published!":"Preview saved"}</h4><p className="mt-1 text-sm text-[var(--muted)]">{uploadMode==="cloud"?"Your video is ready to watch and appears in Looma.":"This metadata-only preview is saved on this device. It is not a video upload or public publication."}</p><div className="mt-5 flex flex-col gap-2"><button onClick={watchPublished} className="netflix-gradient w-full rounded-full py-3 text-sm font-black text-white">{uploadMode==="cloud"?"Watch now":"View in Studio"}</button><button onClick={()=>{closeUpload();setView("studio");}} className="w-full rounded-full bg-[var(--surface2)] py-3 text-sm font-bold">Go to Studio</button><button onClick={closeUpload} className="w-full rounded-full py-2 text-sm font-bold">Close</button></div></div>}

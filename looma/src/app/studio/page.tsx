@@ -1062,7 +1062,7 @@ export default function CreatorStudioPage() {
                       <div>
                         <h3 className="text-xs font-semibold text-zinc-200">Upload subtitles</h3>
                         <p className="mt-1 text-[10px] leading-5 text-zinc-500">
-                          Add a subtitle file for viewers to select from the video player's captions menu. Maximum file size: 1 MB.
+                          Add a subtitle file for viewers to select from the video player&apos;s captions menu. Maximum file size: 1 MB.
                         </p>
                         <form className="mt-4 space-y-3" onSubmit={uploadSubtitle}>
                           <label className="block">

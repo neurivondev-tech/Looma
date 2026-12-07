@@ -16,6 +16,8 @@ type VideoValue = {
   mine: boolean;
   playbackId: string | null;
   muxAssetId: string | null;
+  provider?: "mux" | "looma-engine" | null;
+  engineVideoId?: string | null;
   thumbnailUrl: string | null;
   thumbnailTime: number;
 };
@@ -92,6 +94,12 @@ function mapRow(row: {
     createdAt: row.created_at,
     publishedAt: row.published_at,
     status: row.status,
+    provider: row.value.provider === "mux" || row.value.provider === "looma-engine"
+      ? row.value.provider
+      : null,
+    engineVideoId: typeof row.value.engineVideoId === "string"
+      ? row.value.engineVideoId
+      : null,
     mine: Boolean(userId && row.uploader_id === userId),
   };
 }
